@@ -1,10 +1,12 @@
 'use strict';
 const space = document.querySelector('#space');
+const modePicker = document.querySelector('#mode');
 const motionButton = document.querySelector('#motion');
 const picture = document.querySelector('#picture');
 const ambient = document.querySelector('#ambient');
 const dust = document.querySelector('#dust');
 const select = document.querySelector('#inputs');
+const pipesDemo = document.querySelector('#pipes-demo');
 const connect = document.querySelector('#connect');
 const statusText = document.querySelector('#status');
 const packs = [...new Set(materials.map(material => material.pack))];
@@ -50,7 +52,9 @@ function updateMotionPreference() {
 
 motionButton.onclick = () => {
   paused = !paused;
-  motionButton.textContent = paused ? 'Resume motion' : 'Pause motion';
+  motionButton.textContent = paused ? '▶' : 'Ⅱ';
+  motionButton.title = paused ? 'Resume motion' : 'Pause motion';
+  motionButton.setAttribute('aria-label', motionButton.title);
   updateMotionPreference();
 };
 reducedMotion.addEventListener('change', updateMotionPreference);
@@ -260,7 +264,7 @@ function noteOn(channel, pitch, velocity) {
   strength = velocity / 127;
   if (mode === 'freestyle') revealFromNote(pitch, strength);
   observeChord(time);
-  textureMotion?.strike(key, strength, time, quiet, emerge);
+  textureMotion?.strike(key, strength, time, quiet, emerge, mode === 'pipes');
   attack = Math.min(1, attack + strength * .5);
   notesInScene++;
 }
@@ -330,9 +334,42 @@ connect.onclick = async () => {
     statusText.textContent = error.name === 'NotAllowedError' ? 'Allow MIDI access in Chrome, then reconnect.' : error.message;
   } finally { connect.disabled = false; }
 };
+let pipeDemoTimers = [];
+const pipeDemoKeys = new Set();
+
+function stopPipeDemo() {
+  pipeDemoTimers.forEach(clearTimeout);
+  pipeDemoTimers = [];
+  for (const pitch of pipeDemoKeys) midi({ data: [143, pitch, 0] });
+  pipeDemoKeys.clear();
+  pipesDemo.disabled = false;
+}
+
+pipesDemo.onclick = () => {
+  if (!motionAllowed()) {
+    statusText.textContent = 'Enable motion to see the pipes.';
+    return;
+  }
+  pipesDemo.disabled = true;
+  const notes = [43, 55, 62, 67, 60, 48];
+  const schedule = (delay, callback) => pipeDemoTimers.push(setTimeout(callback, delay));
+  notes.forEach((pitch, i) => {
+    schedule(i * 240, () => {
+      pipeDemoKeys.add(pitch);
+      midi({ data: [159, pitch, 82 + i * 5] });
+    });
+    schedule(i * 240 + 950, () => {
+      midi({ data: [143, pitch, 0] });
+      pipeDemoKeys.delete(pitch);
+    });
+  });
+  schedule(3500, stopPipeDemo);
+};
+
 function setMode(value) {
   if (mode === value) return;
-  const changeScene = value === 'cavern' || mode === 'cavern';
+  if (mode === 'pipes') stopPipeDemo();
+  const changeScene = [value, mode].some(item => ['cavern', 'pipes', 'wormhole'].includes(item));
   mode = value;
   portalFlight = portalChord = undefined;
   updateSilence();
@@ -341,9 +378,8 @@ function setMode(value) {
     layerReveal.fill(1);
     revealTargets.fill(1);
   }
-  document.querySelectorAll('[data-mode]').forEach(button => {
-    button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
-  });
+  modePicker.value = mode;
+  pipesDemo.hidden = mode !== 'pipes';
   if (changeScene) {
     worldTitle.textContent = mode === 'cavern' ? 'Living Cavern' : pack.replace(/^\d+\s*/, '');
     setAmbient(mode === 'cavern' ? cavern : pack);
@@ -351,7 +387,7 @@ function setMode(value) {
   }
 }
 
-document.querySelectorAll('[data-mode]').forEach(button => button.onclick = () => setMode(button.dataset.mode));
+modePicker.onchange = () => setMode(modePicker.value);
 
 function chordSpread() {
   if (held.size < 2) return 0;
@@ -368,9 +404,11 @@ function frame(time) {
   const dt = Math.max(0, Math.min(.1, (time - lastTime) / 1000));
   lastTime = time;
   const travel = advancePortal(time, dt);
-  const visibility = visibilityAt(time);
+  const pipes = mode === 'pipes';
+  const wormhole = mode === 'wormhole';
+  const visibility = pipes || wormhole ? 1 : visibilityAt(time);
   attack *= Math.exp(-dt * 2);
-  energy += ((strength + attack) * visibility - energy) * (1 - Math.exp(-dt * 10));
+  energy += ((strength + attack) * ((pipes || wormhole) && !held.size && !sustained.size ? 0 : visibility) - energy) * (1 - Math.exp(-dt * 10));
   currentRegister += (register - currentRegister) * (1 - Math.exp(-dt * 4));
   phase += dt * (.14 + energy);
   picture.style.opacity = visibility * (.45 + Math.min(.55, energy));
@@ -390,7 +428,7 @@ function frame(time) {
     ? Math.min(1, (time - portalChord.start) / portalHoldTime)
     : 0;
   textureMotion?.render({
-    time, dt, visibility, energy, spread, sustained, ringing: !held.size, cinematic, layerReveal, travel, charge, travelSpeed: portalFlight?.speed ?? 0,
+    time, dt, visibility, energy, spread, held, sustained, ringing: !held.size, cinematic: wormhole ? 3 : pipes ? 2 : Number(cinematic), layerReveal, travel, charge, travelSpeed: portalFlight?.speed ?? 0,
   });
   if (visibility && !space.classList.contains('shader-active')) Array.from(picture.children).forEach((layer, i) => {
     layer.style.opacity = cinematic ? layerReveal[i] * Math.min(1, visibility * (3.8 - i * 1.23)) : 1;
@@ -403,5 +441,5 @@ function frame(time) {
 choosePack();
 const params = new URLSearchParams(location.search);
 if (params.get('scene') === 'living-cavern') setMode('cavern');
-else if (params.get('mode') === 'freestyle') setMode('freestyle');
+else if (['freestyle', 'pipes', 'wormhole'].includes(params.get('mode'))) setMode(params.get('mode'));
 requestAnimationFrame(frame);

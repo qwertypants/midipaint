@@ -2,12 +2,15 @@ import { Renderer, Program, Mesh, Triangle, Texture } from './vendor/ogl.js';
 import { fragment, vertex } from './texture-shaders.js';
 
 const noteCount = 8;
+const pipeCount = 24;
 
 export function createTextureMotion(canvas, motionAllowed) {
   const scope = canvas.parentElement;
   const clock = { morph: 1, pitch: 0, bloom: 0, touch: 0 };
   const notes = new Array(noteCount);
   const noteUniform = new Array(noteCount * 4).fill(0);
+  const pipes = new Map();
+  const pipeUniform = new Array(pipeCount * 4).fill(0);
   let noteIndex = 0;
   let gpu, current, previous, next, requested, unreadable;
   let previousVisibility = 0;
@@ -15,6 +18,8 @@ export function createTextureMotion(canvas, motionAllowed) {
   let flow = 0, opening = 0, resonance = 0;
   let lastWidth = 0, lastHeight = 0;
   let hasStruck = false;
+  let wormholeChordAt = null;
+  let wormholeChordHeld = false;
 
   function upload(scene) {
     const { layers, profile } = scene;
@@ -64,12 +69,12 @@ export function createTextureMotion(canvas, motionAllowed) {
       const gl = renderer.gl;
       if (!renderer.isWebgl2) return;
       const uniforms = {
-        uBefore: { value: [] }, uAfter: { value: [] }, uNotes: { value: noteUniform },
+        uBefore: { value: [] }, uAfter: { value: [] }, uNotes: { value: noteUniform }, uPipes: { value: pipeUniform },
         uNormals: { value: [] }, uHeights: { value: [] }, uEffectMask: { value: null }, uBeyond: { value: null },
         uMapped: { value: [] }, uWorld: { value: [] }, uReveal: { value: [0, 0, 0] },
       };
       for (const name of ['Aspect', 'Flow', 'Energy', 'Pitch',
-        'Visibility', 'PreviousVisibility', 'Morph', 'Bloom', 'Touch', 'Opening', 'Resonance', 'Tilt', 'Masked', 'Cinematic', 'Travel', 'Charge', 'TravelSpeed']) {
+        'Visibility', 'PreviousVisibility', 'Morph', 'Bloom', 'Touch', 'Opening', 'Resonance', 'Tilt', 'Masked', 'Cinematic', 'Travel', 'Charge', 'TravelSpeed', 'ChordAge', 'ChordGlow']) {
         uniforms['u' + name] = { value: 0 };
       }
       const program = new Program(gl, { vertex, fragment, uniforms, depthTest: false, depthWrite: false });
@@ -120,8 +125,13 @@ export function createTextureMotion(canvas, motionAllowed) {
     else if (gpu) prepare(scene);
   }
 
-  function strike(key, velocity, time, enter, emerge) {
+  function strike(key, velocity, time, enter, emerge, pipeMode) {
     if (!motionAllowed()) return;
+    if (pipeMode) {
+      pipes.delete(key);
+      pipes.set(key, { time, velocity, released: null });
+      if (pipes.size > pipeCount) pipes.delete(pipes.keys().next().value);
+    }
     if (emerge || (!hasStruck && enter)) {
       gsap.killTweensOf(clock, 'bloom');
       clock.bloom = 0;
@@ -143,6 +153,7 @@ export function createTextureMotion(canvas, motionAllowed) {
     if (!motionAllowed()) {
       conceal();
       notes.fill(undefined);
+      pipes.clear();
       noteUniform.fill(0);
       gsap.killTweensOf(clock);
       clock.morph = 1;
@@ -150,7 +161,7 @@ export function createTextureMotion(canvas, motionAllowed) {
     } else if (!gpu) mount();
   }
 
-  function render({ time, dt, visibility, energy, spread, sustained, ringing, cinematic, layerReveal, travel, charge, travelSpeed }) {
+  function render({ time, dt, visibility, energy, spread, held, sustained, ringing, cinematic, layerReveal, travel, charge, travelSpeed }) {
     if (!gpu || !motionAllowed() || (unreadable && unreadable === requested)) return;
     if (next && next !== requested) next = undefined;
     if (next && (clock.morph >= 1 || !next.carry)) {
@@ -199,6 +210,24 @@ export function createTextureMotion(canvas, motionAllowed) {
       noteUniform[offset + 2] = age;
       noteUniform[offset + 3] = amplitude < 0.005 ? 0 : amplitude * (bass ? -1 : 1);
     });
+    if (cinematic === 2) {
+      pipeUniform.fill(0);
+      let i = 0;
+      for (const [key, pipe] of pipes) {
+        if (pipe.released === null && !held.has(key) && !sustained.has(key)) pipe.released = time;
+        const release = pipe.released === null ? 0 : (time - pipe.released) / 1350;
+        if (release >= 1) {
+          pipes.delete(key);
+          continue;
+        }
+        pipeUniform[i++] = key + 1;
+        pipeUniform[i++] = Math.max(0, (time - pipe.time) / 1000);
+        pipeUniform[i++] = release;
+        pipeUniform[i++] = pipe.velocity;
+      }
+    } else {
+      pipes.clear();
+    }
     const pedalTail = ringing && sustained.size > 0;
     const closingRate = pedalTail ? 0.52 : 3.6;
     opening += (spread - opening) * (1 - Math.exp(-dt * (spread > opening ? 10 : closingRate)));
@@ -228,6 +257,17 @@ export function createTextureMotion(canvas, motionAllowed) {
     uniforms.uMorph.value = clock.morph;
     uniforms.uBloom.value = clock.bloom;
     uniforms.uReveal.value = layerReveal;
+    if (cinematic === 3) {
+      const chord = held.size >= 3 && new Set(Array.from(held, key => key % 128)).size >= 3;
+      if (chord && !wormholeChordHeld) wormholeChordAt = time;
+      wormholeChordHeld = chord;
+    } else {
+      wormholeChordAt = null;
+      wormholeChordHeld = false;
+    }
+    const chordAge = wormholeChordAt === null ? 10 : Math.max(0, (time - wormholeChordAt) / 1000);
+    uniforms.uChordAge.value = chordAge;
+    uniforms.uChordGlow.value = wormholeChordHeld ? .65 + opening * .35 : Math.exp(-chordAge * 2.1);
     uniforms.uCinematic.value = Number(cinematic);
     uniforms.uTravel.value = travel;
     uniforms.uTravelSpeed.value = travelSpeed;

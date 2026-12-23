@@ -57,3 +57,10 @@
 .dimensional-space .space-palette > div {
   filter: saturate(.65) brightness(.50) blur(3.4px);
 }
+
+.modes { flex-wrap: wrap; }
+
+h1 { font-size: clamp(14px, 1.6vw, 20px); }
+.mode-picker { display: flex; align-items: center; gap: 6px; }
+#motion { width: 39px; height: 39px; padding: 0; }
+footer { justify-content: flex-end; }

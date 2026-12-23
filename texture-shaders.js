@@ -1,3 +1,5 @@
+import { wormholeShader } from './wormhole-shader.js';
+import { pipesShader } from './pipes-shader.js';
 import { dimensionShader } from './dimension-shader.js';
 import { worldShader } from './world-shader.js';
 
@@ -18,11 +20,12 @@ out vec4 color;
 
 uniform sampler2D uBefore[3];
 uniform sampler2D uAfter[3];
-uniform vec4 uNotes[8];
+uniform vec4 uNotes[8], uPipes[24];
 uniform sampler2D uNormals[3];
 uniform sampler2D uHeights[3];
 uniform sampler2D uEffectMask, uBeyond;
 uniform vec3 uMapped, uReveal;
+uniform float uChordAge, uChordGlow;
 uniform vec4 uWorld;
 uniform float uMasked, uOpening, uResonance, uTouch, uTilt;
 uniform float uAspect, uFlow, uEnergy, uPitch;
@@ -58,10 +61,12 @@ vec2 repeatMirror(vec2 p) {
 
 ${worldShader}
 ${dimensionShader}
+${pipesShader}
+${wormholeShader}
 
 void main() {
   float aspect = clamp(uAspect, 0.53, 2.6);
   vec2 p = (vUv - 0.5) * vec2(aspect, 1.0);
-  color = uCinematic > 0.5 ? dimensionalWorld(p) : paintedWorld(p, aspect);
+  color = uCinematic > 2.5 ? paintedWormhole(p) : uCinematic > 1.5 ? paintedPipes(p) : uCinematic > 0.5 ? dimensionalWorld(p) : paintedWorld(p, aspect);
 }
 `;
