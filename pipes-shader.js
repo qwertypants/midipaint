@@ -51,6 +51,7 @@ vec4 paintedPipes(vec2 p) {
   vec3 n = vec3(0);
   vec2 uv = vec2(0);
   int material = 0;
+  int pitchClass = 0;
   float opacity = 0.0;
   for (int run = 0; run < 24; run++) {
     vec4 note = uPipes[run];
@@ -84,6 +85,7 @@ vec4 paintedPipes(vec2 p) {
       uv = candidateUV;
       n = candidateNormal;
       material = int(track);
+      pitchClass = int(mod(pitch, 12.0));
       opacity = note.z <= 0.0 ? 1.0 : visible;
     }
   }
@@ -94,6 +96,8 @@ vec4 paintedPipes(vec2 p) {
   vec3 lamp = normalize(vec3(cos(uFlow*.48),1.25,-1.2));
   float gloss = pow(max(0.0,dot(n,normalize(lamp-ray))),19.0);
   float pulse = max(0.0,sin(uv.x*9.0-uFlow*4.0)) * min(uEnergy,1.0);
+  vec3 noteTint = uNoteColors[pitchClass];
+  paint = mix(paint, noteTint * (.35 + .8 * luminance(paint)), .76);
   vec3 lit = paint*(.43+.62*max(0.0,dot(n,lamp))+.28*pulse) + gloss*.42;
   return vec4(lit,opacity);
 }

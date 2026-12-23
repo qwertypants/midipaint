@@ -260,6 +260,7 @@ function noteOn(channel, pitch, velocity) {
   held.add(key);
   velocities.set(key, velocity / 127);
   sustained.delete(key);
+  chordLabel.update(held, sustained);
   register = Math.max(-1, Math.min(1, (pitch - 60) / 36));
   strength = velocity / 127;
   if (mode === 'freestyle') revealFromNote(pitch, strength);
@@ -301,6 +302,7 @@ function midi(event) {
     releaseChannel(held, channel);
     if (pitch === 120) releaseChannel(sustained, channel);
   }
+  chordLabel.update(held, sustained);
   observeChord(performance.now());
   updateSilence();
 }
@@ -308,6 +310,7 @@ function bind(port) {
   if (input === port) return;
   if (input) input.onmidimessage = null;
   held.clear(); sustained.clear(); pedals.clear(); velocities.clear(); portalChord = undefined; updateSilence();
+  chordLabel.update(held, sustained);
   input = port;
   if (input) input.onmidimessage = midi;
 }

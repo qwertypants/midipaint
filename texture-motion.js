@@ -69,7 +69,7 @@ export function createTextureMotion(canvas, motionAllowed) {
       const gl = renderer.gl;
       if (!renderer.isWebgl2) return;
       const uniforms = {
-        uBefore: { value: [] }, uAfter: { value: [] }, uNotes: { value: noteUniform }, uPipes: { value: pipeUniform },
+        uBefore: { value: [] }, uAfter: { value: [] }, uNotes: { value: noteUniform }, uNoteColors: { value: noteColorUniform }, uPipes: { value: pipeUniform },
         uNormals: { value: [] }, uHeights: { value: [] }, uEffectMask: { value: null }, uBeyond: { value: null },
         uMapped: { value: [] }, uWorld: { value: [] }, uReveal: { value: [0, 0, 0] },
       };

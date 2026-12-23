@@ -34,7 +34,7 @@ vec4 paintedWormhole(vec2 p) {
     float tail = smoothstep(head-.35,head-.095,radius) * (1.0-smoothstep(head,head+.047,radius));
     float trail = exp(-offset*offset*56.0) * tail;
     float spark = exp(-offset*offset*150.0 - abs(radius-head)*31.0);
-    vec3 noteColor = .58+.42*cos(pitch*6.283+vec3(.0,2.094,4.189));
+    vec3 noteColor = uNoteColors[int(round(pitch * 11.0))];
     noteLight += (noteColor*trail*1.45 + mix(noteColor,vec3(1.0),.57)*spark*1.45) * sqrt(abs(note.w));
   }
   float crest = .12 + uChordAge * .92;

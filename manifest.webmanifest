@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "MIDI Paint",
+  "short_name": "MIDI Paint",
+  "description": "Play a MIDI keyboard to shape and explore animated Painted Worlds.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101826",
+  "theme_color": "#0c1016",
+  "icons": [
+    { "src": "assets/icons/midi-paint-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "assets/icons/midi-paint-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

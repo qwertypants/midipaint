@@ -64,3 +64,29 @@ h1 { font-size: clamp(14px, 1.6vw, 20px); }
 .mode-picker { display: flex; align-items: center; gap: 6px; }
 #motion { width: 39px; height: 39px; padding: 0; }
 footer { justify-content: flex-end; }
+
+header[hidden], footer[hidden] { display: none; }
+.icon-control { width: 39px; height: 39px; padding: 0; }
+.icon-control[aria-pressed="true"] { background: #e4e1d6; color: #17202a; }
+#chord-name {
+  position: absolute;
+  inset: clamp(18px, 4vw, 60px) 6vw auto;
+  height: 2.1em;
+  pointer-events: none;
+  text-align: center;
+  font: 500 clamp(26px, 4.5vw, 56px)/1.1 Georgia, serif;
+  text-shadow: 0 2px 12px #080c13, 0 0 22px #080c13;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+#chord-name.show-chords { opacity: 1; }
+#chord-name span { position: absolute; inset: 0; opacity: 0; transition: opacity 310ms ease; }
+#chord-name span.is-current { opacity: 1; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#interface-restore:focus-visible { top: 16px; right: 16px; width: 39px; height: 39px; clip-path: none; }
+@media (prefers-reduced-motion: reduce) { #chord-name, #chord-name span { transition: none; } }
+header:not([hidden]) ~ #chord-name { top: calc(clamp(18px, 4vw, 60px) + 48px); }
+@media (max-width: 560px) {
+  header:not([hidden]) ~ #chord-name { top: 110px; }
+}
+#chord-name b { font-weight: inherit; }

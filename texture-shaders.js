@@ -21,6 +21,7 @@ out vec4 color;
 uniform sampler2D uBefore[3];
 uniform sampler2D uAfter[3];
 uniform vec4 uNotes[8], uPipes[24];
+uniform vec3 uNoteColors[12];
 uniform sampler2D uNormals[3];
 uniform sampler2D uHeights[3];
 uniform sampler2D uEffectMask, uBeyond;
