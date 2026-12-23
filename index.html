@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0c1016"><title>MIDI Paint · Painted Worlds</title><link rel="stylesheet" href="style.css"></head>
+<body><main aria-label="Painted Worlds performance"><div id="space" aria-hidden="true"><div id="ambient"></div><div id="picture"></div><canvas id="textures"></canvas><canvas id="dust"></canvas></div>
+<header><h1>MIDI Paint</h1><div class="controls"><div class="modes" role="group" aria-label="Performance mode"><button aria-pressed="false" data-mode="cavern">Living Cavern</button><button aria-pressed="true" data-mode="continuous">Continuous</button><button aria-pressed="false" data-mode="freestyle">Freestyle</button></div><button id="motion">Pause motion</button></div></header>
+<footer><section><small>PAINTED WORLDS</small><h2 id="world"></h2><a href="https://kennethfal-painted-worlds.static.hf.space/" target="_blank" rel="noopener">KennethFal · Material studio ↗</a></section>
+<section class="connection"><button id="connect">Connect MIDI keyboard</button><select id="inputs" hidden aria-label="MIDI keyboard"></select><span role="status" id="status">Connect via USB-C to play.</span></section></footer></main>
+<script src="materials.js"></script><script src="worlds.js"></script><script src="assets/studio-dust.js"></script><script src="vendor/gsap.min.js"></script><script src="performance.js"></script></body></html>

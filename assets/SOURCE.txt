@@ -1,0 +1,22 @@
+Painted Worlds by KennethFal
+Studio: https://kennethfal-painted-worlds.static.hf.space/
+Repository: https://huggingface.co/spaces/KennethFal/Painted-Worlds
+The PW_*.jpg files are the studio's original 320px previews, retrieved from thumbs/.
+studio-dust.js contains the original studio dust canvas routine extracted from the studio HTML.
+The material catalog in ../materials.js is extracted from that same page.
+The visualizer composes those materials and loads the original surfaces/ PNG files on demand.
+The studio's Apache License 2.0 is included in LICENSE.
+
+Living Cavern uses unmodified Effect BaseColor, NormalDX and Height PNGs
+from the PW_029, PW_032 and PW_145 Unreal packs, plus the PW_145 WeatherMask.
+The packs are linked by the studio and published at:
+https://huggingface.co/datasets/KennethFal/PaintedWorlds-Materials/tree/main/materials/03-Living-Cavern
+
+Continuous and Freestyle include original Effect BaseColor, NormalDX and
+Height PNGs for PW_651, PW_657 and PW_679 (Orbital Works), and PW_555,
+PW_569 and PW_579 (Canopy Floor). The PW_679 and PW_569 WeatherMask PNGs
+also come from their official packs:
+https://huggingface.co/datasets/KennethFal/PaintedWorlds-Materials/tree/main/materials/14-Orbital-Works
+https://huggingface.co/datasets/KennethFal/PaintedWorlds-Materials/tree/main/materials/12-Canopy-Floor
+The rest of the catalog uses its original color textures, with surface
+relief calculated from the texture in the shader.
