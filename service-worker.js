@@ -2,10 +2,10 @@ importScripts('./materials.js');
 
 // Increment the revision when changing files in the precached app shell.
 const prefix = 'midi-paint-' + self.registration.scope;
-const cacheName = prefix + 'v3';
+const cacheName = prefix + 'v5';
 const shell = [
   './index.html', './style.css', './manifest.webmanifest', './pwa.js',
-  './materials.js', './worlds.js', './chords.js', './note-colors.js', './performance.js', './texture-motion.js',
+  './materials.js', './worlds.js', './forest.js', './chords.js', './note-colors.js', './performance.js', './texture-motion.js',
   './texture-shaders.js', './dimension-shader.js', './world-shader.js',
   './pipes-shader.js', './wormhole-shader.js', './assets/studio-dust.js',
   './vendor/ogl.js', './vendor/gsap.min.js',

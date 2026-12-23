@@ -1,5 +1,7 @@
 'use strict';
 const space = document.querySelector('#space');
+const forestCanvas = document.querySelector('#forest');
+const forest = createForest(forestCanvas);
 const modePicker = document.querySelector('#mode');
 const motionButton = document.querySelector('#motion');
 const picture = document.querySelector('#picture');
@@ -251,7 +253,7 @@ function noteOn(channel, pitch, velocity) {
     revealTargets.fill(0);
     layerReveal.fill(0);
   }
-  if (!portalFlight && (!currentScene || (mode !== 'cavern' && ((started && quiet && mode === 'freestyle') || notesInScene >= 12)))) {
+  if (mode !== 'forest' && !portalFlight && (!currentScene || (mode !== 'cavern' && ((started && quiet && mode === 'freestyle') || notesInScene >= 12)))) {
     paintScene(visibilityAt(time));
   }
   started = true;
@@ -265,9 +267,10 @@ function noteOn(channel, pitch, velocity) {
   strength = velocity / 127;
   if (mode === 'freestyle') revealFromNote(pitch, strength);
   observeChord(time);
-  textureMotion?.strike(key, strength, time, quiet, emerge, mode === 'pipes');
+  if (mode === 'forest') forest.plant(pitch, strength);
+  else textureMotion?.strike(key, strength, time, quiet, emerge, mode === 'pipes');
   attack = Math.min(1, attack + strength * .5);
-  notesInScene++;
+  if (mode !== 'forest') notesInScene++;
 }
 function revealFromNote(pitch, velocity) {
   const layer = pitch < 55 ? 0 : 1;
@@ -382,6 +385,7 @@ function setMode(value) {
     revealTargets.fill(1);
   }
   modePicker.value = mode;
+  forestCanvas.hidden = mode !== 'forest';
   pipesDemo.hidden = mode !== 'pipes';
   if (changeScene) {
     worldTitle.textContent = mode === 'cavern' ? 'Living Cavern' : pack.replace(/^\d+\s*/, '');
@@ -406,6 +410,14 @@ function chordSpread() {
 function frame(time) {
   const dt = Math.max(0, Math.min(.1, (time - lastTime) / 1000));
   lastTime = time;
+  if (mode === 'forest') {
+    attack *= Math.exp(-dt * 2);
+    const target = held.size || sustained.size ? strength + attack : 0;
+    energy += (target - energy) * (1 - Math.exp(-dt * 10));
+    forest.render(dt, energy, motionAllowed());
+    requestAnimationFrame(frame);
+    return;
+  }
   const travel = advancePortal(time, dt);
   const pipes = mode === 'pipes';
   const wormhole = mode === 'wormhole';
@@ -444,5 +456,5 @@ function frame(time) {
 choosePack();
 const params = new URLSearchParams(location.search);
 if (params.get('scene') === 'living-cavern') setMode('cavern');
-else if (['freestyle', 'pipes', 'wormhole'].includes(params.get('mode'))) setMode(params.get('mode'));
+else if (['freestyle', 'pipes', 'wormhole', 'forest'].includes(params.get('mode'))) setMode(params.get('mode'));
 requestAnimationFrame(frame);
