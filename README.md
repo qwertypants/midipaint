@@ -14,6 +14,33 @@ Open the site in Chrome, connect your USB MIDI keyboard, and select **Connect MI
 - **Freestyle** lets each phrase build the scene. Hold three or more notes for about 1.5 seconds to travel through the portal. The sustain pedal can keep the chord ringing, and harder strikes make the crossing faster. Release the last note or the pedal to let the scene dissolve.
 - **Living Cavern** gives you a fixed scene to explore.
 - **Endless Forest** flies forward over rolling hills. Play MIDI notes to pick up speed and grow trees across the slopes. Higher notes plant closer trees, and harder strikes grow taller ones.
+- **Tidal Bloom** lights a translucent jellyfish from within. Hold three distinct notes for 600 ms to wake the swarm. [Watch the silent 12-second preview](docs/tidal-preview.mp4).
+
+## Tidal Bloom
+
+Choose **Tidal Bloom** or open the app with `?mode=tidal`. Play low notes to contract the bell and send out ripples. Play high notes for showers of sparks. Strike harder to send brighter light down the tendrils. The sustain pedal keeps the swarm awake. Try pitch bend, modulation and aftertouch while holding a chord.
+
+The scene responds to all 16 channels on the selected input. Expression and volume shape brightness, pan moves the jellyfish, and program changes shift its colors. Other controls affect the current. Clock, transport and other system traffic produce subtle changes in the water. The app uses standard Web MIDI access without SysEx. Press **C** for chord names and **U** to hide or restore the controls.
+
+[Blood](https://blood-lang.org/) computes the 3D surfaces, tendril physics, camera, particles and MIDI responses. WebGL2 lights and composites the scene. Rendering adapts to frame rate, up to 4K, 80,000 particles and 24 smaller jellyfish. Reduced motion keeps the scene still. Without WebGL2 or WebAssembly, a frame captured from the scene appears instead.
+
+### Build and check Tidal Bloom
+
+The release WebAssembly module is included. To rebuild, use Blood 0.0.21 on PATH, Clang with a wasm32 target and `wasm-ld`. Set `BLOOD_CC` or `BLOOD_WASM_LD` to override those tools. The script also checks the active Rust toolchain for a linker.
+
+```sh
+sh tidal/build.sh
+node tests/tidal.mjs
+```
+
+The build runs Blood tests, type checking and linting. Keep `tidal/tidal.wasm` with its sources and increment the service worker cache revision when changing the app shell.
+
+For browser checks, serve the repository with `python3 -m http.server 8000 --bind 127.0.0.1`. In another terminal with Node 22.18+ and Google Chrome, run the following. The test uses simulated MIDI ports and an isolated browser profile.
+
+```sh
+npm install --prefix tests --no-save --no-package-lock playwright
+node tests/browser.mjs http://127.0.0.1:8000/
+```
 
 ## Materials
 

@@ -1,0 +1,108 @@
+namespace tidal
+
+test "channels sustain independently and repeated pitch counts once" {
+    let s: [f32; 12448] = [0.0; 12448]
+    let lights: [Light; 128] = [Light {}; 128]
+    reset(mut s)
+    input(mut s, 144, 60, 90)
+    input(mut s, 145, 60, 100)
+    input(mut s, 145, 64, 60)
+    for _ in 0..80 { advance(mut s, 0.01, mut lights) }
+    assert s[SWARM] == 0.0
+    input(mut s, 145, 67, 100)
+    input(mut s, 177, 64, 127)
+    input(mut s, 145, 67, 0)
+    input(mut s, 176, 120, 0)
+    for _ in 0..59 { advance(mut s, 0.01, mut lights) }
+    assert s[SWARM] == 0.0
+    for _ in 0..20 { advance(mut s, 0.01, mut lights) }
+    assert s[SWARM] > 0.0
+    input(mut s, 177, 121, 0)
+    for _ in 0..200 { advance(mut s, 0.01, mut lights) }
+    assert s[SWARM] == 0.0
+    assert lights[60].level > 0.0
+    assert lights[67].level == 0.0
+}
+
+test "all channels and pitches tolerate maximum bend, attack and pressure" {
+    let s: [f32; 12448] = [0.0; 12448]
+    let lights: [Light; 128] = [Light {}; 128]
+    reset(mut s)
+    for c in 0..16 {
+        input(mut s, 224 + c.to_u32(), 127, 127)
+        for p in 0..128 {
+            input(mut s, 144 + c.to_u32(), p.to_u32(), 127)
+            input(mut s, 160 + c.to_u32(), p.to_u32(), 127)
+        }
+    }
+    advance(mut s, 0.016, mut lights)
+    for l in lights {
+        assert l.level > 16.0
+        assert l.bend == 1.0
+    }
+    input(mut s, 255, 0, 0)
+    advance(mut s, 0.016, mut lights)
+    for l in lights { assert l.level == 0.0 }
+}
+
+test "all notes off respects sustain and all sound off cuts it immediately" {
+    let s: [f32; 12448] = [0.0; 12448]
+    let lights: [Light; 128] = [Light {}; 128]
+    reset(mut s)
+    input(mut s, 159, 127, 82)
+    input(mut s, 191, 64, 64)
+    input(mut s, 191, 123, 0)
+    for _ in 0..32 { advance(mut s, 0.1, mut lights) }
+    assert lights[127].level > 0.0
+    input(mut s, 191, 120, 0)
+    advance(mut s, 0.01, mut lights)
+    assert lights[127].level == 0.0
+}
+
+test "velocity, pressure, expression, release and restrike shape the crest" {
+    let s: [f32; 12448] = [0.0; 12448]
+    let lights: [Light; 128] = [Light {}; 128]
+    reset(mut s)
+    input(mut s, 144, 60, 40)
+    input(mut s, 144, 61, 110)
+    advance(mut s, 0.05, mut lights)
+    assert lights[61].level > lights[60].level
+    assert lights[61].crest > lights[60].crest
+    let level = lights[61].level
+    input(mut s, 160, 61, 110)
+    advance(mut s, 0.05, mut lights)
+    assert lights[61].level > level
+    input(mut s, 176, 11, 0)
+    input(mut s, 128, 60, 127)
+    advance(mut s, 0.05, mut lights)
+    assert lights[61].level < level
+    assert lights[60].tail > 0.0
+    input(mut s, 144, 60, 80)
+    advance(mut s, 0.01, mut lights)
+    assert lights[60].tail == 0.0
+    assert lights[60].crest < 0.02
+}
+
+test "controller, program and system messages work without held notes" {
+    let s: [f32; 12448] = [0.0; 12448]
+    let lights: [Light; 128] = [Light {}; 128]
+    reset(mut s)
+    input(mut s, 176, 1, 120)
+    input(mut s, 176, 10, 0)
+    input(mut s, 224, 0, 0)
+    input(mut s, 192, 1, 0)
+    input(mut s, 208, 127, 0)
+    input(mut s, 176, 74, 2)
+    advance(mut s, 0.1, mut lights)
+    assert s[MOD] > 0.5 && s[PAN] < -0.5 && s[BEND] < -0.5
+    assert s[PRESSURE] > 0.5 && s[HUE] > 0.0 && s[CURRENT] != 0.0
+    input(mut s, 250, 0, 0)
+    assert s[BEAT] == 1.0
+    input(mut s, 248, 0, 0)
+    assert s[BEAT] < 1.0
+    input(mut s, 252, 0, 0)
+    input(mut s, 248, 0, 0)
+    assert s[BEAT] == 0.0
+    input(mut s, 251, 0, 0)
+    assert s[BEAT] > 0.0
+}

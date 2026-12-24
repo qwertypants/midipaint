@@ -1,0 +1,234 @@
+namespace tidal
+
+// The first 16 floats are also the ocean's four lighting uniforms.
+pub const TIME: u64 = 0
+pub const ATTACK: u64 = 1
+pub const BASS: u64 = 2
+pub const TREBLE: u64 = 3
+pub const ENERGY: u64 = 4
+pub const BEND: u64 = 5
+pub const MOD: u64 = 6
+pub const HUE: u64 = 7
+pub const PAN: u64 = 8
+pub const BEAT: u64 = 9
+pub const RIPPLE: u64 = 10
+pub const SWARM: u64 = 11
+pub const CURRENT: u64 = 12
+pub const PHASE: u64 = 13
+pub const WAVE: u64 = 14
+pub const PRESSURE: u64 = 15
+priv const CHORD: u64 = 16
+priv const TARGET_HUE: u64 = 17
+priv const CLOCK: u64 = 18
+priv const DRIFT: u64 = 19
+priv const FOCUS: u64 = 20
+priv const RUNNING: u64 = 21
+priv const PEDAL: u64 = 0
+priv const VOLUME: u64 = 1
+priv const EXPRESSION: u64 = 2
+priv const WHEEL: u64 = 3
+priv const AFTER: u64 = 4
+priv const STEREO: u64 = 5
+priv const PITCH: u64 = 6
+priv const VOICES: u64 = 32 + 16 * 8
+priv const GATE: u64 = 0
+priv const POWER: u64 = 1
+priv const TOUCH: u64 = 2
+priv const AGE: u64 = 3
+priv const TAIL: u64 = 4
+priv const RELEASE: u64 = 5
+pub const STATE: u64 = VOICES + 2048 * 6
+
+pub fn sat(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+
+priv fn channel(c: u64) -> u64 { 32 + c * 8 }
+priv fn key(c: u64, p: u64) -> u64 { VOICES + (c * 128 + p) * 6 }
+
+priv fn defaults(mut s: [f32], ch: u64) {
+    for i in 0..8 { s[ch + i] = 0.0 }
+    s[ch + VOLUME] = 1.0
+    s[ch + EXPRESSION] = 1.0
+}
+
+@export("tidal_reset")
+pub fn reset(mut s: [f32]) {
+    // A port change clears voices without rewinding the animal mid-stroke.
+    let time = s[TIME]
+    let phase = s[PHASE]
+    for value in mut s { value = 0.0 }
+    s[TIME] = time
+    s[PHASE] = phase
+    for c in 0..16 { defaults(mut s, channel(c)) }
+    s[RUNNING] = 1.0
+    s[WAVE] = 5.0
+}
+
+priv fn lift(mut s: [f32], i: u64, pedal: bool, velocity: f32) {
+    if s[i + GATE] <= 0.0 { return }
+    s[i + GATE] = if pedal { -1.0 } else { 0.0 }
+    s[i + RELEASE] = velocity
+    s[i + TAIL] = 0.0
+}
+
+priv fn controller(mut s: [f32], c: u64, cc: u64, v: f32) {
+    let ch = channel(c)
+    match cc {
+        1 => s[ch + WHEEL] = v
+        7 => s[ch + VOLUME] = v
+        10 => s[ch + STEREO] = (127.0 * v - 64.0) / 64.0
+        11 => s[ch + EXPRESSION] = v
+        64 | 121 => {
+            if cc == 121 {
+                defaults(mut s, ch)
+                for p in 0..128 { s[key(c, p) + TOUCH] = 0.0 }
+                s[DRIFT] = 0.0
+            } else { s[ch + PEDAL] = v }
+            if s[ch + PEDAL] < 0.5 {
+                for p in 0..128 {
+                    let i = key(c, p)
+                    if s[i + GATE] < 0.0 { s[i + GATE] = 0.0; s[i + TAIL] = 0.0 }
+                }
+            }
+        }
+        120 => {
+            for p in 0..128 {
+                let i = key(c, p)
+                s[i + GATE] = 0.0
+                s[i + POWER] = 0.0
+            }
+        }
+        123 | 124 | 125 | 126 | 127 => {
+            let pedal = s[ch + PEDAL] >= 0.5
+            for p in 0..128 { lift(mut s, key(c, p), pedal, 0.3) }
+        }
+        _ => s[DRIFT] = (v * 1.6 - 0.8) * std.f32.sin(cc.to_f32() * 2.4 + 0.7)
+    }
+}
+
+// Web MIDI delivers a complete message. No running status or SysEx permission.
+@export("tidal_input")
+pub fn input(mut s: [f32], status: u32, a: u32, b: u32) {
+    if status < 128 || status > 255 || a > 127 || b > 127 { return }
+    if status >= 240 {
+        match status {
+            255 => reset(mut s)
+            248 => {
+                s[CLOCK] = (s[CLOCK] + 1.0) % 24.0
+                if s[RUNNING] > 0.0 {
+                    s[BEAT] = 0.07 + 0.93 * std.f32.exp(-s[CLOCK] * 0.38)
+                }
+            }
+            250 => { s[CLOCK] = 0.0; s[RUNNING] = 1.0; s[BEAT] = 1.0 }
+            251 => { s[RUNNING] = 1.0; s[BEAT] = 0.8 }
+            252 => { s[RUNNING] = 0.0; s[BEAT] = 0.0 }
+            242 => s[CLOCK] = ((a + b * 128) % 4).to_f32() * 6.0
+            _ => {}
+        }
+        s[RIPPLE] = sat(s[RIPPLE] + if status == 248 || status == 254 { 0.022 } else { 0.35 })
+        return
+    }
+    let c = (status & 15).to_u64()
+    let ch = channel(c)
+    let pitch = a.to_u64()
+    let i = key(c, pitch)
+    let v = b.to_f32() / 127.0
+    s[FOCUS] = c.to_f32()
+    match status >> 4 {
+        9 if b > 0 => {
+            s[i + GATE] = 1.0
+            s[i + POWER] = 0.18 + 0.82 * v
+            for n in 2..6 { s[i + n] = 0.0 }
+            s[ATTACK] = sat(s[ATTACK] + 0.21 + v * 0.7)
+            if a < 55 { s[BASS] = sat(s[BASS] + 0.3 + v); s[WAVE] = 0.0 }
+            if a >= 72 { s[TREBLE] = sat(s[TREBLE] + 0.25 + v) }
+        }
+        8 | 9 => {
+            let pedal = s[ch + PEDAL] >= 0.5
+            lift(mut s, i, pedal, v)
+        }
+        10 => s[i + TOUCH] = v
+        11 => controller(mut s, c, pitch, v)
+        12 => s[TARGET_HUE] = ((a * 47 + 13) % 128).to_f32() / 128.0
+        13 => s[ch + AFTER] = a.to_f32() / 127.0
+        14 => s[ch + PITCH] = ((b * 128 + a).to_f32() - 8192.0) / 8192.0
+        _ => {}
+    }
+    s[RIPPLE] = sat(s[RIPPLE] + 0.19 + v * 0.15)
+}
+
+// Light along each of 128 pathways. Overlapping channels contribute separately.
+@derive(Copy)
+pub struct Light {
+    pub level: f32 = 0.0
+    pub crest: f32 = 0.0
+    pub bend: f32 = 0.0
+    pub tail: f32 = 0.0
+}
+
+pub fn advance(mut s: [f32], dt: f32, mut lights: [Light]) {
+    s[TIME] += dt
+    s[WAVE] += dt * (0.88 + s[BASS])
+    s[ATTACK] *= std.f32.exp(-4.5 * dt)
+    s[BASS] *= std.f32.exp(-2.8 * dt)
+    s[TREBLE] *= std.f32.exp(-3.6 * dt)
+    s[RIPPLE] *= std.f32.exp(-6.0 * dt)
+    s[BEAT] *= std.f32.exp(-6.0 * dt)
+    let count: u64 = 0
+    let total: f32 = 0.0
+    let bend: f32 = 0.0
+    let pan: f32 = 0.0
+    let wheel: f32 = 0.0
+    let pressure: f32 = 0.0
+    for p in 0..128 {
+        let down = false
+        let light = Light {}
+        for c in 0..16 {
+            let i = key(c, p)
+            if s[i + POWER] == 0.0 { continue }
+            let ch = channel(c)
+            s[i + AGE] += dt
+            if s[i + GATE] == 0.0 {
+                s[i + TAIL] += dt * (0.6 + s[i + RELEASE] * 0.35)
+                if s[i + TAIL] >= 1.0 { s[i + POWER] = 0.0; continue }
+            } else { down = true }
+            let tail = s[i + TAIL]
+            let touch = s[ch + AFTER] + s[i + TOUCH]
+            let power = s[i + POWER] * (1.0 - tail) * (0.27 + 0.73 * s[ch + VOLUME] * s[ch + EXPRESSION])
+            let strength = power * (1.0 + touch * 0.86)
+            let crest = s[i + AGE] * (0.65 + 0.88 * s[i + POWER])
+            if light.level == 0.0 || crest < light.crest {
+                light.crest = crest
+                light.tail = tail
+            }
+            light.bend += power * s[ch + PITCH]
+            light.level += strength
+            total += power
+            bend += power * s[ch + PITCH]
+            wheel += power * s[ch + WHEEL]
+            pan += power * s[ch + STEREO]
+            pressure += power * touch
+        }
+        light.bend = std.f32.clamp(light.bend, -1.0, 1.0)
+        lights[p] = light
+        if down { count += 1 }
+    }
+    // Keep unaccompanied gestures visible, including a wheel on a master channel.
+    let focus = channel(s[FOCUS].to_u64())
+    let mix = 1.0 - std.f32.exp(-dt * 12.0)
+    let target = 1.0 / (total + 1.0)
+    s[BEND] += ((bend + s[focus + PITCH]) * target - s[BEND]) * mix
+    s[PAN] += ((pan + s[focus + STEREO]) * target - s[PAN]) * mix
+    s[MOD] += ((wheel + s[focus + WHEEL]) * target - s[MOD]) * mix
+    s[PRESSURE] += ((pressure + s[focus + AFTER]) * target - s[PRESSURE]) * mix
+    s[ENERGY] += (sat(total * 0.35) - s[ENERGY]) * mix
+    s[CURRENT] += (s[DRIFT] - s[CURRENT]) * mix
+    s[HUE] += (s[TARGET_HUE] - s[HUE]) * (1.0 - std.f32.exp(-1.9 * dt))
+    s[PHASE] += dt * (1.63 + s[ENERGY] + s[MOD] * 1.8 + s[ATTACK] * 2.1)
+    if count >= 3 {
+        s[CHORD] += dt
+        if s[CHORD] >= 0.6 { s[SWARM] = std.num.min(5.0, s[SWARM] + dt) }
+    } else {
+        s[CHORD] = 0.0
+        s[SWARM] = std.num.max(0.0, s[SWARM] - 2.0 * dt)
+    }
+}

@@ -18,6 +18,7 @@ export function createTextureMotion(canvas, motionAllowed) {
   let flow = 0, opening = 0, resonance = 0;
   let lastWidth = 0, lastHeight = 0;
   let hasStruck = false;
+  let suspended = false;
   let wormholeChordAt = null;
   let wormholeChordHeld = false;
 
@@ -60,7 +61,7 @@ export function createTextureMotion(canvas, motionAllowed) {
   }
 
   function mount() {
-    if (!motionAllowed()) return;
+    if (suspended || !motionAllowed()) return;
     try {
       const renderer = new Renderer({
         canvas, alpha: true, premultipliedAlpha: false,
@@ -92,6 +93,27 @@ export function createTextureMotion(canvas, motionAllowed) {
 
   function conceal() {
     scope.classList.remove('shader-active');
+  }
+
+  // The two renderers share a canvas. Rebuild OGL's state cache after
+  // a handoff, even when the viewport dimensions haven't changed.
+  function suspend(value) {
+    if (suspended === value) return;
+    suspended = value;
+    if (!value) return mount();
+    conceal();
+    gsap.killTweensOf(clock);
+    if (gpu) {
+      release(previous);
+      release(current);
+      gpu.mesh.geometry.remove();
+      gpu.mesh.program.remove();
+    }
+    gpu = previous = current = next = undefined;
+    notes.fill(undefined);
+    pipes.clear();
+    renderedVisibility = 0;
+    clock.morph = 1;
   }
 
   canvas.addEventListener('webglcontextlost', event => {
@@ -294,5 +316,5 @@ export function createTextureMotion(canvas, motionAllowed) {
   }
 
   mount();
-  return { setScene, strike, render, updateMotion, isDrawing: () => Boolean(gpu && current) };
+  return { setScene, strike, render, suspend, updateMotion, isDrawing: () => Boolean(gpu && current) };
 }

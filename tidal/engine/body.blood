@@ -1,0 +1,441 @@
+namespace tidal
+
+// All surfaces use the same ten-float vertex. The final four values are
+// light in linear RGB and a material coordinate (fold, width or refraction).
+priv const STRIDE: u64 = 10
+priv const DOME: u64 = 257 * 57
+priv const INNER: u64 = 129 * 33
+priv const ARMS: u64 = 8 * 21 * 201
+priv const SILK: u64 = 128 * 2 * 81
+priv const POINTS: u64 = DOME + INNER + ARMS + SILK
+priv const JOINTS: u64 = 128 * 81 * 6
+priv const GROUPS: u64 = 4
+
+@export("tidal_size")
+pub fn size(slot: u32) -> u32 {
+    let length: u64 = match slot {
+        0 => STATE
+        1 => JOINTS
+        2 => POINTS * STRIDE
+        3 => POINTS * 4
+        4 => GROUPS * 2
+        5 => 25 * 12
+        6 => 80000 * 4
+        7 => 12 * 3
+        8 => 128 * 32 * 8
+        _ => 0
+    }
+    length.to_u32()
+}
+
+// Join rows using degenerate triangles, including between adjacent patches.
+// A second index set shares the same vertices at lower density for the swarm.
+priv fn grid(mut dst: [u32], mut at: u64, start: u64, w: u64, h: u64,
+             number: u64, dx: u64, dy: u64, skip: u64) {
+    let patch: u64 = 0
+    while patch < number {
+        let first = start + patch * w * h
+        let y: u64 = 0
+        while y < h - 1 {
+            let row = first + y * w
+            dst[at] = row.to_u32()
+            at += 1
+            let x: u64 = 0
+            while x < w {
+                dst[at] = (row + x).to_u32()
+                dst[at + 1] = (row + x + w * dy).to_u32()
+                at += 2
+                x += dx
+            }
+            dst[at] = dst[at - 1]
+            at += 1
+            y += dy
+        }
+        patch += skip
+    }
+}
+
+@export("tidal_topology")
+pub fn topology(mut indices: [u32], mut ends: [u32]) {
+    let at: u64 = 0
+    for lod in 0..2 {
+        let step: u64 = if lod == 0 { 1 } else { 4 }
+        let group = lod * GROUPS
+        grid(mut indices, mut at, 0, 257, 57, 1, step, step, 1)
+        ends[group] = at.to_u32()
+        grid(mut indices, mut at, DOME, 129, 33, 1, step, step, 1)
+        ends[group + 1] = at.to_u32()
+        grid(mut indices, mut at, DOME + INNER, 21, 201, 8, step, step, if lod == 0 { 1 } else { 2 })
+        ends[group + 2] = at.to_u32()
+        grid(mut indices, mut at, DOME + INNER + ARMS, 2, 81, 128, 1, step, if lod == 0 { 1 } else { 7 })
+        ends[group + 3] = at.to_u32()
+    }
+}
+
+@derive(Copy)
+priv struct Color {
+    r: f32 = 0.0
+    g: f32 = 0.0
+    b: f32 = 0.0
+}
+
+priv fn vertex(mut out: [f32], n: u64, x: f32, y: f32, z: f32,
+               u: f32, v: f32, kind: f32, color: Color, detail: f32) {
+    let i = n * STRIDE
+    out[i] = x
+    out[i + 1] = y
+    out[i + 2] = z
+    out[i + 3] = u
+    out[i + 4] = v
+    out[i + 5] = kind
+    out[i + 6] = color.r
+    out[i + 7] = color.g
+    out[i + 8] = color.b
+    out[i + 9] = detail
+}
+
+priv fn tint(palette: [f32], p: u64, k: f32) -> Color {
+    let i = (p % 12) * 3
+    let r = palette[i]
+    let g = palette[i + 1]
+    let b = palette[i + 2]
+    Color { r: r * r * k, g: g * g * k, b: b * b * k }
+}
+
+priv fn glow(l: Light, t: f32) -> f32 {
+    let head = sat(1.0 - std.f32.abs(l.crest - t) * 5.8)
+    let release = sat(1.0 - std.f32.abs(l.tail * 1.5 - t) * 6.0)
+    let spark = sat(1.0 - l.crest * 2.5)
+    std.num.min(l.level, 2.0) * (0.82 + head * head * 3.0 + spark * 1.5 + if l.tail > 0.0 { release } else { 0.0 })
+}
+
+priv fn pathway(p: u64, l: Light) -> f32 {
+    let lane = 9.5 + (p % 12).to_f32() * 9.4 + (p / 12).to_f32() * 0.66 + 3.0 * l.bend
+    std.f32.clamp(lane, 8.0, 120.0)
+}
+
+// Distribute octaves around the twelve visible ribs. Each key launches its own
+// crest down the membrane, even when the same pitch class is already ringing.
+priv fn veins(mut veins: [Color], lights: [Light], palette: [f32]) {
+    for p in 0..128 {
+        let l = lights[p]
+        if l.level <= 0.0 { continue }
+        let lane = pathway(p, l)
+        let center = lane.to_u64()
+        for j in 0..57 {
+            let v = j.to_f32() / 56.0
+            let power = glow(l, v * 0.48)
+            for k in center - 8..=center + 8 {
+                let dist = std.f32.abs(k.to_f32() - lane) * 0.19
+                let m = sat(1.0 - dist * dist)
+                let c = tint(palette, p, power * m * m)
+                let i = j * 129 + k
+                veins[i].r += c.r
+                veins[i].g += c.g
+                veins[i].b += c.b
+            }
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Swim {
+    time: f32
+    pulse: f32
+    flex: f32
+    bend: f32
+    roll: f32
+    energy: f32
+    flow: f32
+}
+
+priv fn shell(mut out: [f32], a: Swim, colors: [Color], inside: bool) {
+    let cols: u64 = if inside { 128 } else { 256 }
+    let rows: u64 = if inside { 32 } else { 56 }
+    let base: u64 = if inside { DOME } else { 0 }
+    let phase = a.time * 0.84
+    for i in 0..=cols {
+        let u = i.to_f32() / cols.to_f32()
+        let ang = std.f32.TAU * u
+        let (sn, cs) = std.f32.sin_cos(ang)
+        let fold = std.f32.cos(ang * 16.0)
+        let lobe = std.f32.cos(ang * 8.0)
+        let hem = 0.026 * fold + 0.013 * std.f32.sin(ang * 32.0 + phase) + 0.016 * lobe
+        let roll = 0.045 * std.f32.sin(3.0 * ang + phase) + 0.024 * std.f32.cos(6.0 * ang - phase)
+        let lane = if inside { i * 2 } else { i }
+        let laneIndex = if lane > 128 { 256 - lane } else { lane }
+        for j in 0..=rows {
+            let v = j.to_f32() / rows.to_f32()
+            let vv = v * v
+            let (s, c) = std.f32.sin_cos(v * 1.77)
+            let ruffle = vv * vv * vv
+            let rib = 0.016 * fold * s + 0.017 * lobe
+            let r = s * (1.0 + (rib - a.pulse) * vv + ruffle * hem)
+            let y = 0.16 + c * (0.78 + a.pulse * 0.54) + roll * vv + ruffle * hem
+            let color = colors[(j * 56 / rows) * 129 + laneIndex]
+            if inside {
+                let flower = std.f32.cos(4.0 * ang + a.time * 0.51)
+                r *= 0.56 + 0.19 * flower + 0.052 * lobe
+                y = 0.38 + c * 0.32 - vv * (0.32 + 0.17 * flower) + 0.09 * roll
+            }
+            let x = cs * r + a.bend * 0.12 * (1.0 - vv)
+            vertex(mut out, base + j * (cols + 1) + i, x, y, sn * r, u, v,
+                   if inside { 1.0 } else { 0.0 }, color, roll)
+        }
+    }
+}
+
+// Pleated oral arms have edges much longer than the supporting spine.
+// The surplus folds back on itself, with finer corrugations at the tips.
+priv fn lace(mut out: [f32], a: Swim, colors: [Color]) {
+    for k in 0..8 {
+        let angle = k.to_f32() * 0.785398
+        let length = 1.65 + 0.38 * std.f32.sin(angle * 3.0 + 0.8)
+        let size = 0.245 + 0.058 * std.f32.cos(angle * 5.0)
+        let color = colors[49 * 129 + 8 + k * 15]
+        for j in 0..=200 {
+            let t = j.to_f32() / 200.0
+            let tt = t * t
+            let phase = t * 7.5 - a.time * 0.78 + angle
+            let orbit = angle + 2.1 * t + 0.23 * std.f32.sin(phase)
+            let (s, c) = std.f32.sin_cos(orbit)
+            let (sw, cw) = std.f32.sin_cos(orbit + phase * 0.64)
+            let x = (size + 0.085 * t * sw) * c + t * 0.085 * std.f32.sin(phase) + a.flow * tt
+            let z = s * size + 0.14 * t * cw
+            let width = (0.085 + 0.064 * std.f32.sin(t * 3.14)) * (1.0 - tt * tt)
+            let y = 0.29 - length * t + 0.038 * t * sw
+            for i in 0..=20 {
+                let u = i.to_f32() * 0.1 - 1.0
+                let w = u * u
+                let curl = phase * 2.2 + u * 3.2 + t * 36.0
+                let (sx, sy) = std.f32.sin_cos(curl)
+                let b = width * (u + w * 0.22 * sx)
+                let f = width * w * (0.28 * sy + 0.12 * std.f32.sin(curl * 2.4))
+                let idx = DOME + INNER + (k * 201 + j) * 21 + i
+                vertex(mut out, idx, x + cw * b - sw * f, y + f * 0.56, z + sw * b + cw * f,
+                       u, t, 2.0, color, angle)
+            }
+        }
+    }
+}
+
+// A chain of damped masses follows each attachment point. The water current
+// arrives successively later down the strand, lifting the tips into curls.
+priv fn silk(mut out: [f32], mut joints: [f32], a: Swim, dt: f32, lights: [Light], palette: [f32]) {
+    let damping = std.f32.exp(-dt * 12.0)
+    let seed = joints[1] == 0.0 && joints[0] == 0.0
+    for strand in 0..128 {
+        let f = strand.to_f32()
+        let p = (strand * 53) % 128
+        let l = lights[p]
+        let angle = f * 0.049087385
+        let (sn, cs) = std.f32.sin_cos(angle)
+        let ring = 56 * 257 + strand * 2
+        let x0 = out[ring * STRIDE] * 0.983
+        let y0 = out[ring * STRIDE + 1] + 0.035
+        let z0 = out[ring * STRIDE + 2] * 0.983
+        let speed = 0.84 + 0.22 * std.f32.cos(f * 7.9)
+        let broad = strand % 9 == 0
+        let bundle = angle * 4.0
+        let reach = 1.54 + 0.65 * std.f32.cos(f * 3.78) + 0.42 * std.f32.sin(bundle)
+        let thickness: f32 = if broad { 0.014 } else { 0.0021 + 0.0011 * speed }
+        let lastX = x0
+        let lastY = y0
+        for j in 0..=80 {
+            let idx = strand * 81 + j
+            let t = j.to_f32() / 80.0
+            let tt = t * t
+            let phase = 8.6 * t - a.time * speed + bundle
+            let (s, c) = std.f32.sin_cos(phase)
+            let (u, v) = std.f32.sin_cos(phase * 2.2 - f * 2.8 + 4.0 * t)
+            let radius = 1.0 - 0.48 * t + a.flex * 0.25 * s * t
+            let x = x0 * radius + a.flow * tt + t * (0.07 * u + s * 0.26 + cs * 0.2 + 0.45 * l.bend)
+            let y = y0 - t * reach + t * (c * 0.17 + v * 0.071) + tt * (a.energy * 0.21 + cs * 0.13)
+            let z = z0 * radius + t * (0.29 * c + 0.06 * v + 0.12 * sn)
+            let pos: [f32; 3] = [x, y, z]
+            let joint = idx * 6
+            for d in 0..3 {
+                let m = joint + d
+                if seed || j == 0 {
+                    joints[m] = pos[d]
+                    joints[m + 3] = 0.0
+                } else {
+                    let target = pos[d] + 0.43 * (joints[m - 6] - (pos[d] + if d == 1 { reach / 80.0 } else { 0.0 }))
+                    let accel = (target - joints[m]) * (290.0 - 181.0 * t)
+                    joints[m + 3] = (joints[m + 3] + accel * dt) * damping
+                    joints[m] += joints[m + 3] * dt
+                }
+                pos[d] = joints[m]
+            }
+            let dx = pos[0] - lastX
+            let dy = pos[1] - lastY
+            let light = glow(l, t * 0.84 + 0.26)
+            let width = (thickness + light * 0.005) * (1.0 - tt * 0.89) * (1.0 + 0.19 * u)
+            let factor = width / std.f32.sqrt(dx * dx + dy * dy + 0.000001)
+            let wx = if j == 0 { width } else { -dy * factor }
+            let wy = dx * factor
+            let n = DOME + INNER + ARMS + idx * 2
+            let color = tint(palette, p, light)
+            vertex(mut out, n, pos[0] - wx, pos[1] - wy, pos[2], -1.0, t, 3.0, color, f)
+            vertex(mut out, n + 1, pos[0] + wx, pos[1] + wy, pos[2], 1.0, t, 3.0, color, f)
+            lastX = pos[0]
+            lastY = pos[1]
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn random(mut seed: u32) -> f32 {
+    seed = seed * 1664525 + 1013904223
+    (seed >> 8).to_f32() / 16777216.0
+}
+
+@export("tidal_seed")
+pub fn seed(mut dust: [f32]) {
+    let r: u32 = 90331
+    for i in 0..dust.len() / 4 {
+        let p = i * 4
+        dust[p] = random(mut r) - 0.5
+        dust[p + 1] = random(mut r) - 0.5
+        dust[p + 2] = random(mut r)
+        dust[p + 3] = random(mut r)
+    }
+}
+
+priv fn plankton(mut dust: [f32], s: [f32], dt: f32) {
+    let current = (s[CURRENT] + s[BEND] + std.f32.sin(s[TIME] * 0.74) * 0.19) * 0.07
+    let impulse = s[TREBLE] * 0.47 + s[ATTACK] * 0.13
+    for i in 0..dust.len() / 4 {
+        let p = i * 4
+        let depth = dust[p + 2]
+        let weight = dust[p + 3]
+        let x = dust[p]
+        let y = dust[p + 1]
+        let speed = (0.04 + depth * depth) * dt
+        x += (current + (weight - 0.5) * 0.026 + y * (0.017 + s[MOD] * 0.06) + impulse * x) * speed
+        y += (0.007 + weight * 0.016 - x * 0.02 + impulse * y) * speed
+        dust[p] = x - std.f32.floor(x + 0.5)
+        dust[p + 1] = y - std.f32.floor(y + 0.5)
+    }
+}
+
+priv fn camera(mut instances: [f32], s: [f32], a: Swim, aspect: f32) {
+    let wide = sat((aspect - 0.6) * 1.6)
+    let scale = std.num.min(0.388, aspect * 0.419) * (1.0 - sat(s[SWARM] * 0.65) * 0.12)
+    let drift = std.f32.sin(a.time * 0.32)
+    for i in 0..25 {
+        let j = i * 12
+        let x = (0.10 * wide + drift * 0.073 + s[PAN] * 0.32) * scale
+        let y = 0.039 + 0.017 * std.f32.sin(s[PHASE] - 0.46) + 0.031 * (1.0 - wide)
+        let radius = scale
+        let roll = a.roll * (0.45 + 0.55 * wide)
+        let tilt = -0.24 + 0.092 * std.f32.sin(a.time * 0.38) - s[PRESSURE] * 0.076
+        let alpha: f32 = 1.0
+        let flex: f32 = 1.0
+        let tint: f32 = 0.0
+        let wave: f32 = 0.0
+        if i > 0 {
+            let n = (i - 1).to_f32()
+            let side: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+            let phase = n * 3.71 + a.time * 0.38
+            let front = (24.0 - n) / 24.0
+            let row = (n * 0.191 + 0.386) % 1.0
+            let dist = 0.28 + 0.16 * ((n * 0.71 + 0.56) % 1.0)
+            x = aspect * side * (dist + 0.025 * std.f32.sin(phase))
+            y = (row - 0.46) * 0.84 + 0.046 * std.f32.sin(phase * 0.72)
+            if aspect < 1.05 {
+                let band = (n * 0.1545 + 0.09) % 1.0
+                x = aspect * side * (0.055 + 0.37 * band + 0.022 * std.f32.sin(phase))
+                y = if i % 4 < 2 { -0.18 - 0.23 * row } else { 0.27 + 0.15 * row }
+                y += 0.025 * std.f32.cos(phase)
+            }
+            radius = scale * (0.062 + 0.21 * front * front) * (0.87 + 0.17 * std.f32.cos(n * 4.8))
+            roll = 0.46 * std.f32.sin(phase * 0.33) - side * 0.18
+            tilt = -0.31 + 0.23 * std.f32.cos(phase)
+            let delay = n * 0.078 + (dist - 0.28) * 0.33
+            let reveal = sat((s[SWARM] - delay) * 2.3)
+            wave = reveal * (0.55 + 0.45 * std.f32.cos(s[PHASE] * 2.0 - delay * 5.0))
+            alpha = (0.18 + 0.54 * front * front) * reveal * (0.63 + 0.37 * wave)
+            flex = 1.0 + 0.14 * std.f32.sin(phase + s[PHASE])
+            tint = n * 1.35 + 0.47
+        }
+        let (sr, cr) = std.f32.sin_cos(roll)
+        let (st, ct) = std.f32.sin_cos(tilt)
+        instances[j] = x
+        instances[j + 1] = y
+        instances[j + 2] = radius
+        instances[j + 3] = alpha
+        instances[j + 4] = sr
+        instances[j + 5] = cr
+        instances[j + 6] = st
+        instances[j + 7] = ct
+        instances[j + 8] = flex
+        instances[j + 9] = tint
+        instances[j + 10] = wave
+        instances[j + 11] = aspect
+    }
+}
+
+// A small school of luminous cells breaks away from each struck pathway.
+// Analytic trajectories keep emissions deterministic and bounded per key.
+priv fn sparks(mut dst: [f32], mesh: [f32], lights: [Light], palette: [f32]) -> u32 {
+    let count: u64 = 0
+    for p in 0..128 {
+        let l = lights[p]
+        if l.level == 0.0 || l.crest >= 1.35 { continue }
+        let r: u32 = p.to_u32() * 19213 + 2049
+        let col = pathway(p, l).to_u64()
+        let amount: u64 = if p >= 72 { 32 } else { 12 }
+        let age = l.crest
+        let level = std.num.min(1.35, l.level)
+        let color = tint(palette, p, level)
+        for _ in 0..amount {
+            let row = (12.0 + random(mut r) * 42.0).to_u64()
+            let idx = (row * 257 + col) * STRIDE
+            let (sn, cs) = std.f32.sin_cos(random(mut r) * std.f32.TAU)
+            let speed = (0.14 + 0.74 * random(mut r)) * (0.45 + level)
+            let size = random(mut r)
+            let f = sat(1.25 - age * (0.95 + random(mut r)))
+            let offset = age * speed
+            let i = count * 8
+            dst[i] = mesh[idx] + offset * (cs + 0.46 * mesh[idx])
+            dst[i + 1] = mesh[idx + 1] + offset * (sn + 0.42) + age * age * 0.14
+            dst[i + 2] = mesh[idx + 2] + offset * 0.24
+            dst[i + 3] = (0.011 + size * size * 0.038) * f
+            dst[i + 4] = color.r
+            dst[i + 5] = color.g
+            dst[i + 6] = color.b
+            dst[i + 7] = f
+            count += 1
+        }
+    }
+    count.to_u32()
+}
+
+@export("tidal_frame")
+pub fn frame(mut state: [f32], mut joints: [f32], mut mesh: [f32],
+             mut instances: [f32], mut dust: [f32], palette: [f32], mut cells: [f32], seconds: f32, aspect: f32) -> u32 {
+    let dt = std.f32.clamp(seconds, 0.0, 0.1)
+    let lights: [Light; 128] = [Light {}; 128]
+    advance(mut state, dt, mut lights)
+    let colors: [Color; 7353] = [Color {}; 7353]
+    veins(mut colors, lights, palette)
+    let time = state[TIME]
+    let pulse = 0.055 * std.f32.sin(state[PHASE]) + 0.12 * state[BASS] + 0.048 * state[ATTACK]
+    let swim = Swim {
+        time,
+        pulse,
+        flex: 0.75 + state[MOD] + state[PRESSURE],
+        bend: state[BEND],
+        roll: 0.27 + 0.13 * std.f32.sin(time * 0.44) + 0.36 * state[BEND],
+        energy: state[ENERGY],
+        flow: -0.18 + 0.40 * std.f32.sin(time * 0.59) + 0.51 * state[BEND] + 0.38 * state[CURRENT]
+    }
+    shell(mut mesh, swim, colors, false)
+    shell(mut mesh, swim, colors, true)
+    lace(mut mesh, swim, colors)
+    silk(mut mesh, mut joints, swim, std.num.min(dt, 0.04), lights, palette)
+    camera(mut instances, state, swim, std.num.max(0.1, aspect))
+    plankton(mut dust, state, dt)
+    sparks(mut cells, mesh, lights, palette)
+}

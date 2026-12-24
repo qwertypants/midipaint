@@ -98,3 +98,10 @@ header:not([hidden]) ~ #chord-name { top: calc(clamp(18px, 4vw, 60px) + 48px); }
   height: 100%;
   pointer-events: none;
 }
+
+.tidal-space #ambient, .tidal-space #dust, .tidal-space #picture { display: none; }
+#space.tidal-space { background: #040f20 url('tidal/still.jpg') center / cover no-repeat; }
+@media (max-aspect-ratio: 1 / 1) {
+  #space.tidal-space { background-image: url('tidal/portrait.jpg'); }
+}
+.tidal-ready #textures { visibility: visible; }
