@@ -7,6 +7,10 @@ export async function loadBloodScene(canvas, palette, mode) {
   if (!response.ok) throw Error('Blood engine unavailable');
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
   const engine = createEngine(instance.exports, palette, mode);
+  if (mode === 'cortex') {
+    const { createCortex } = await import('./cortex.js');
+    return createCortex(canvas.parentElement, engine);
+  }
   const isPulse = mode === 'pulse';
   const gl = canvas.getContext('webgl2', { alpha: true, depth: false, premultipliedAlpha: false });
   if (!gl) throw Error('Blood scene requires WebGL2');

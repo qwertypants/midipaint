@@ -16,6 +16,13 @@ Open the site in Chrome, connect your USB MIDI keyboard, and select **Connect MI
 - **Endless Forest** flies forward over rolling hills. Play MIDI notes to pick up speed and grow trees across the slopes. Higher notes plant closer trees, and harder strikes grow taller ones.
 - **Tidal Bloom** lights a translucent jellyfish from within. Hold three distinct notes for 600 ms to wake the swarm. [Watch the silent 12-second preview](docs/tidal-preview.mp4).
 - **Crimson Current** takes you inside a pulsing blood vessel. [Watch the silent 12-second preview](docs/pulse-preview.mp4).
+- **Electric Cortex** sends sparks across a network of branching neurons.
+
+## Electric Cortex
+
+Choose **Electric Cortex** or open `?mode=cortex`. The tissue moves quietly between notes. Only note attacks fire synapses. Each note sends out a golden shockwave. Each pitch fires one of 36 neurons. Strike harder for a brighter, faster impulse along four axons. Watch for a gold flash at each receiving cell. Chords fire several pathways together, sustain prolongs the glow and modulation speeds transmission.
+
+Blood tracks the voices and up to 96 simultaneous impulses. Canvas 2D draws the branching tissue and traveling light. Pause and reduced motion freeze the network.
 
 ## Crimson Current
 
@@ -41,6 +48,7 @@ The release WebAssembly module is included. To rebuild, use Blood 0.0.21 on PATH
 sh tidal/build.sh
 node tests/tidal.mjs
 node tests/pulse.mjs
+node tests/cortex.mjs
 ```
 
 The build runs Blood tests, type checking and linting. Keep `tidal/tidal.wasm` with its sources and increment the service worker cache revision when changing the app shell.

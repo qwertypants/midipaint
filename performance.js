@@ -33,7 +33,7 @@ let started = false, notesInScene = 0, scene = 0;
 let textureMotion, currentScene, paused = false;
 const bloodScenes = new Map();
 let bloodScene, bloodSession;
-const isBloodMode = () => mode === 'tidal' || mode === 'pulse';
+const isBloodMode = () => ['tidal', 'pulse', 'cortex'].includes(mode);
 let ambientWorld, ambientLayer;
 let portalChord, portalFlight;
 const revealTargets = [0, 0, 0];
@@ -445,6 +445,7 @@ function setMode(value) {
   const changeScene = [value, mode].some(item => ['cavern', 'pipes', 'wormhole'].includes(item));
   mode = value;
   space.classList.toggle('tidal-space', mode === 'tidal');
+  space.classList.toggle('cortex-space', mode === 'cortex');
   space.classList.toggle('pulse-space', mode === 'pulse');
   textureMotion?.suspend(isBloodMode());
   if (isBloodMode()) startBloodScene();
@@ -536,5 +537,5 @@ function frame(time) {
 choosePack();
 const params = new URLSearchParams(location.search);
 if (params.get('scene') === 'living-cavern') setMode('cavern');
-else if (['freestyle', 'pipes', 'wormhole', 'forest', 'tidal', 'pulse'].includes(params.get('mode'))) setMode(params.get('mode'));
+else if (['freestyle', 'pipes', 'wormhole', 'forest', 'tidal', 'pulse', 'cortex'].includes(params.get('mode'))) setMode(params.get('mode'));
 requestAnimationFrame(frame);

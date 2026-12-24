@@ -1,0 +1,42 @@
+namespace tidal
+
+// Six by six somas followed by a circular queue of independent impulses.
+// Each impulse stores its source, progress along the axon and intensity.
+priv const SOMAS: u64 = 36
+priv const FIRES: u64 = 96
+
+@export("tidal_cortex_size")
+pub fn cortex_size() -> u32 { (SOMAS + FIRES * 3 + 1).to_u32() }
+
+@export("tidal_cortex_input")
+pub fn cortex_input(mut s: [f32], mut net: [f32], status: u32, a: u32, b: u32) {
+    input(mut s, status, a, b)
+    // Keep controller state, but only a note attack launches an impulse.
+    if status / 16 != 9 || b == 0 { return }
+    let cursor = SOMAS + FIRES * 3
+    let slot = net[cursor].to_u64()
+    let i = SOMAS + slot * 3
+    let source = (a.to_u64() * 13) % SOMAS
+    let power = 0.48 + b.to_f32() / 100.0
+    net[i] = source.to_f32()
+    net[i + 1] = 0.0
+    net[i + 2] = power
+    net[cursor] = ((slot + 1) % FIRES).to_f32()
+}
+
+@export("tidal_cortex_frame")
+pub fn cortex_frame(mut s: [f32], mut net: [f32], dt: f32) {
+    let lights: [Light; 128] = [Light {}; 128]
+    advance(mut s, dt, mut lights)
+    for i in 0..SOMAS { net[i] = 0.0 }
+    for p in 0..128 { net[(p * 13) % SOMAS] += lights[p].level * 0.42 }
+    for slot in 0..FIRES {
+        let i = SOMAS + slot * 3
+        let power = net[i + 2]
+        if power == 0.0 { continue }
+        let t = net[i + 1]
+        net[net[i].to_u64()] += power * sat(1.0 - t * 1.6)
+        net[i + 1] += dt * (1.65 + power * 0.55 + s[MOD])
+        if t >= 1.6 { net[i + 2] = 0.0 }
+    }
+}

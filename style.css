@@ -104,11 +104,13 @@ header:not([hidden]) ~ #chord-name { top: calc(clamp(18px, 4vw, 60px) + 48px); }
   pointer-events: none;
 }
 
-:is(.tidal-space, .pulse-space) :is(#ambient, #dust, #picture) { display: none; }
+:is(.tidal-space, .pulse-space, .cortex-space) :is(#ambient, #dust, #picture) { display: none; }
 #space.tidal-space { background: #040f20 url('tidal/still.jpg') center / cover no-repeat; }
 @media (max-aspect-ratio: 1 / 1) {
   #space.tidal-space { background-image: url('tidal/portrait.jpg'); }
 }
+#space.cortex-space { background: #060821 url('tidal/cortex.jpg') center / cover no-repeat; }
+#cortex { position: absolute; inset: 0; width: 100%; height: 100%; }
 #space.pulse-space { background: #26040e url('tidal/pulse.jpg') center / cover no-repeat; }
 @media (max-aspect-ratio: 1 / 1) {
   #space.pulse-space { background-image: url('tidal/pulse-portrait.jpg'); }
