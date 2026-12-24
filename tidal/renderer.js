@@ -1,19 +1,21 @@
+import * as pulse from './pulse.js';
 import * as shader from './shaders.js';
 import { createEngine } from './engine.js';
 
-export async function loadTidal(canvas, palette) {
+export async function loadBloodScene(canvas, palette, mode) {
   const response = await fetch(new URL('./tidal.wasm', import.meta.url));
-  if (!response.ok) throw Error('Tidal Bloom engine unavailable');
+  if (!response.ok) throw Error('Blood engine unavailable');
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
-  const engine = createEngine(instance.exports, palette);
+  const engine = createEngine(instance.exports, palette, mode);
+  const isPulse = mode === 'pulse';
   const gl = canvas.getContext('webgl2', { alpha: true, depth: false, premultipliedAlpha: false });
-  if (!gl) throw Error('Tidal Bloom requires WebGL2');
+  if (!gl) throw Error('Blood scene requires WebGL2');
 
   let stage, dirty = true, level = 1, frames = 0, elapsed = 0, fast = 0;
   const tiers = [
-    // Scene pixel ceiling, plankton, swarm size, initial bloom downsampling
-    [960_000, 18000, 8, 4], [2_073_600, 40000, 14, 4],
-    [3_686_400, 60000, 20, 2], [8_294_400, 80000, 24, 2],
+    // Pixel ceiling, bloom downsampling, plasma motes, plankton, swarm size
+    [960_000, 4, 2000, 18000, 8], [2_073_600, 4, 4000, 40000, 14],
+    [3_686_400, 2, 6500, 60000, 20], [8_294_400, 2, 9600, 80000, 24],
   ];
   function quality(dt) {
     if (!dt) return;
@@ -41,18 +43,19 @@ export async function loadTidal(canvas, palette) {
     dispose,
     draw(dt, animate) {
       if (gl.isContextLost()) return false;
-      if (!stage) stage = createStage(gl, engine);
+      if (!stage) stage = createStage(gl, engine, isPulse);
       const width = canvas.parentElement.clientWidth;
       const height = canvas.parentElement.clientHeight;
       if (!width || !height) return false;
       if (animate) quality(dt);
-      const [budget, count, swarm, divider] = tiers[level];
+      const [budget, divider, motes, plankton, swarm] = tiers[level];
+      const count = isPulse ? motes : plankton;
       const scale = Math.min(devicePixelRatio, Math.sqrt(budget / (width * height)));
       const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
       const resized = stage.resize(w, h, divider);
       if (animate || dirty || resized) {
-        const sparks = engine.frame(animate ? dt : 0, width / height, count);
-        stage.render(count, swarm, sparks);
+        const result = engine.frame(animate ? dt : 0, width / height, count);
+        stage.render(result, count, swarm);
         dirty = false;
       }
       return true;
@@ -60,11 +63,10 @@ export async function loadTidal(canvas, palette) {
   };
 }
 
-function createStage(gl, engine) {
+function createStage(gl, engine, isPulse) {
   const cleanup = [];
   const targets = [];
   const ocean = engine.state;
-  const camera = engine.instances.subarray(0, 4);
   const useHDR = gl.getExtension('EXT_color_buffer_float');
   const maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
   let width, height, downsample;
@@ -75,6 +77,8 @@ function createStage(gl, engine) {
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.useProgram(null);
     gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(true);
     gl.disable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
     gl.blendFunc(gl.ONE, gl.ZERO);
@@ -124,6 +128,7 @@ function createStage(gl, engine) {
   }
   function clearTargets() {
     for (const target of targets) {
+      if (target.depth) gl.deleteRenderbuffer(target.depth);
       gl.deleteTexture(target.texture);
       gl.deleteFramebuffer(target.fbo);
     }
@@ -140,11 +145,18 @@ function createStage(gl, engine) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    if (isPulse && targets.length === 1) {
+      const depth = targets[0].depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    }
     return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
   }
   function resize(w, h, div) {
     if (width === w && height === h && downsample === div) return false;
-    if (Math.max(w, h) > maxSize) throw Error('Viewport too large for Tidal Bloom');
+    if (Math.max(w, h) > maxSize) throw Error('Viewport too large for Blood scene');
     width = gl.canvas.width = w;
     height = gl.canvas.height = h;
     downsample = div;
@@ -154,7 +166,7 @@ function createStage(gl, engine) {
       if ([1, div, div * 3, div * 9].every(f =>
         target(Math.max(1, Math.floor(w / f)), Math.max(1, Math.floor(h / f)), format))) return true;
     }
-    throw Error('Tidal Bloom framebuffer unavailable');
+    throw Error('Blood scene framebuffer unavailable');
   }
   function bind(target) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, target?.fbo ?? null);
@@ -169,79 +181,16 @@ function createStage(gl, engine) {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.CULL_FACE);
-    const sea = program(shader.screen, shader.sea);
-    const animal = program(shader.body, shader.tissue);
-    const dust = program(shader.mote, shader.plankton);
-    const sparks = program(shader.cells, shader.sparkle);
-    const cellHeight = sparks.loc('height');
+    const makeScene = isPulse ? pulse.setup : setupTidal;
+    const draw = makeScene({ gl, engine, program, array, buffer, attribute });
     const blur = program(shader.screen, shader.blur);
-    const finish = program(shader.screen, shader.composite);
-    const seaCamera = sea.loc('camera'), aspect = sea.loc('aspect'), heightLoc = dust.loc('height');
+    const finish = program(shader.screen, isPulse ? pulse.composite : shader.composite);
     const offset = blur.loc('offset'), gate = blur.loc('gate');
     finish.use();
     ['image', 'fine', 'mediumGlow', 'wide'].forEach((name, i) => gl.uniform1i(finish.loc(name), i));
-    const snow = array();
-    const updateDust = buffer(engine.dust);
-    attribute(0, 4, 4, 0);
-    const cells = array();
-    const updateCells = buffer(engine.sparks);
-    attribute(0, 4, 8, 0);
-    attribute(1, 4, 8, 4);
-    const jelly = array();
-    const updateMesh = buffer(engine.mesh);
-    attribute(0, 3, 10, 0);
-    attribute(1, 2, 10, 3);
-    attribute(2, 1, 10, 5);
-    attribute(3, 3, 10, 6);
-    attribute(4, 1, 10, 9);
-    buffer(engine.indices, true);
-    const updateCamera = buffer(engine.instances);
-    function drawAnimals(first, count) {
-      for (let i = 0; i < 3; i++) attribute(5 + i, 4, 12, first * 12 + i * 4, 1);
-      const group = first * 4;
-      const start = group === 0 ? 0 : engine.ends[group - 1];
-      const dome = engine.ends[group];
-      const end = engine.ends[group + 3];
-      // Blood's strip winding makes the far side counterclockwise.
-      gl.enable(gl.CULL_FACE);
-      gl.cullFace(gl.BACK);
-      gl.drawElementsInstanced(gl.TRIANGLE_STRIP, dome - start, gl.UNSIGNED_INT, start * 4, count);
-      gl.disable(gl.CULL_FACE);
-      gl.drawElementsInstanced(gl.TRIANGLE_STRIP, end - dome, gl.UNSIGNED_INT, dome * 4, count);
-      gl.enable(gl.CULL_FACE);
-      gl.cullFace(gl.FRONT);
-      gl.drawElementsInstanced(gl.TRIANGLE_STRIP, dome - start, gl.UNSIGNED_INT, start * 4, count);
-      gl.disable(gl.CULL_FACE);
-    }
-    function render(count, swarm, sparkCount) {
+    function render(result, count, swarm) {
       bind(targets[0]);
-      gl.disable(gl.BLEND);
-      gl.bindVertexArray(null);
-      sea.use();
-      gl.uniform4fv(seaCamera, camera);
-      gl.uniform1f(aspect, width / height);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      dust.use();
-      gl.uniform1f(heightLoc, height);
-      gl.bindVertexArray(snow);
-      updateDust(count * 4);
-      gl.drawArrays(gl.POINTS, 0, count);
-      animal.use();
-      gl.bindVertexArray(jelly);
-      updateMesh();
-      updateCamera();
-      if (ocean[11] > 0) drawAnimals(1, swarm);
-      drawAnimals(0, 1);
-      if (sparkCount > 0) {
-        sparks.use();
-        gl.uniform1f(cellHeight, height);
-        gl.bindVertexArray(cells);
-        for (let i = 0; i < 3; i++) attribute(5 + i, 4, 12, i * 4, 1);
-        updateCells(sparkCount * 8);
-        gl.drawArraysInstanced(gl.POINTS, 0, sparkCount, 1);
-      }
+      draw(width, height, result, count, swarm);
       gl.bindVertexArray(null);
       gl.disable(gl.BLEND);
       blur.use();
@@ -263,4 +212,76 @@ function createStage(gl, engine) {
     destroy();
     throw error;
   }
+}
+
+function setupTidal({ gl, engine, program, array, buffer, attribute }) {
+  const camera = engine.instances.subarray(0, 4);
+  const sea = program(shader.screen, shader.sea);
+  const animal = program(shader.body, shader.tissue);
+  const dust = program(shader.mote, shader.plankton);
+  const sparks = program(shader.cells, shader.sparkle);
+  const cellHeight = sparks.loc('height');
+  const seaCamera = sea.loc('camera'), aspect = sea.loc('aspect'), heightLoc = dust.loc('height');
+  const snow = array();
+  const updateDust = buffer(engine.dust);
+  attribute(0, 4, 4, 0);
+  const cells = array();
+  const updateCells = buffer(engine.sparks);
+  attribute(0, 4, 8, 0);
+  attribute(1, 4, 8, 4);
+  const jelly = array();
+  const updateMesh = buffer(engine.mesh);
+  attribute(0, 3, 10, 0);
+  attribute(1, 2, 10, 3);
+  attribute(2, 1, 10, 5);
+  attribute(3, 3, 10, 6);
+  attribute(4, 1, 10, 9);
+  buffer(engine.indices, true);
+  const updateCamera = buffer(engine.instances);
+  function drawAnimals(first, count) {
+    for (let i = 0; i < 3; i++) attribute(5 + i, 4, 12, first * 12 + i * 4, 1);
+    const group = first * 4;
+    const start = group === 0 ? 0 : engine.ends[group - 1];
+    const dome = engine.ends[group];
+    const end = engine.ends[group + 3];
+    // Blood's strip winding makes the far side counterclockwise.
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.drawElementsInstanced(gl.TRIANGLE_STRIP, dome - start, gl.UNSIGNED_INT, start * 4, count);
+    gl.disable(gl.CULL_FACE);
+    gl.drawElementsInstanced(gl.TRIANGLE_STRIP, end - dome, gl.UNSIGNED_INT, dome * 4, count);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.FRONT);
+    gl.drawElementsInstanced(gl.TRIANGLE_STRIP, dome - start, gl.UNSIGNED_INT, start * 4, count);
+    gl.disable(gl.CULL_FACE);
+  }
+  return function draw(width, height, sparkCount, count, swarm) {
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    sea.use();
+    gl.uniform4fv(seaCamera, camera);
+    gl.uniform1f(aspect, width / height);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    dust.use();
+    gl.uniform1f(heightLoc, height);
+    gl.bindVertexArray(snow);
+    updateDust(count * 4);
+    gl.drawArrays(gl.POINTS, 0, count);
+    animal.use();
+    gl.bindVertexArray(jelly);
+    updateMesh();
+    updateCamera();
+    if (engine.state[11] > 0) drawAnimals(1, swarm);
+    drawAnimals(0, 1);
+    if (sparkCount > 0) {
+      sparks.use();
+      gl.uniform1f(cellHeight, height);
+      gl.bindVertexArray(cells);
+      for (let i = 0; i < 3; i++) attribute(5 + i, 4, 12, i * 4, 1);
+      updateCells(sparkCount * 8);
+      gl.drawArraysInstanced(gl.POINTS, 0, sparkCount, 1);
+    }
+  };
 }

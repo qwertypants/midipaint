@@ -30,7 +30,7 @@ pub fn size(slot: u32) -> u32 {
 
 // Join rows using degenerate triangles, including between adjacent patches.
 // A second index set shares the same vertices at lower density for the swarm.
-priv fn grid(mut dst: [u32], mut at: u64, start: u64, w: u64, h: u64,
+pub fn grid(mut dst: [u32], mut at: u64, start: u64, w: u64, h: u64,
              number: u64, dx: u64, dy: u64, skip: u64) {
     let patch: u64 = 0
     while patch < number {
@@ -285,7 +285,7 @@ priv fn silk(mut out: [f32], mut joints: [f32], a: Swim, dt: f32, lights: [Light
 }
 
 @overflow(wrap)
-priv fn random(mut seed: u32) -> f32 {
+pub fn random(mut seed: u32) -> f32 {
     seed = seed * 1664525 + 1013904223
     (seed >> 8).to_f32() / 16777216.0
 }

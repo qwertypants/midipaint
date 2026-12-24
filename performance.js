@@ -31,7 +31,9 @@ let fadeStart = null, fadeLength = fadeDuration, strength = 0, energy = 0, attac
 let register = 0, currentRegister = 0;
 let started = false, notesInScene = 0, scene = 0;
 let textureMotion, currentScene, paused = false;
-let tidal, tidalSession;
+const bloodScenes = new Map();
+let bloodScene, bloodSession;
+const isBloodMode = () => mode === 'tidal' || mode === 'pulse';
 let ambientWorld, ambientLayer;
 let portalChord, portalFlight;
 const revealTargets = [0, 0, 0];
@@ -39,25 +41,26 @@ const layerReveal = [0, 0, 0];
 const revealRates = [5.2, 9.6, 6.8];
 const motionAllowed = () => !paused && !reducedMotion.matches;
 import('./texture-motion.js').then(({ createTextureMotion }) => {
-  textureMotion = createTextureMotion(textures, () => mode !== 'tidal' && motionAllowed());
-  textureMotion.suspend(mode === 'tidal');
+  textureMotion = createTextureMotion(textures, () => !isBloodMode() && motionAllowed());
+  textureMotion.suspend(isBloodMode());
   if (currentScene) textureMotion.setScene(currentScene);
 }).catch(error => console.warn('Painted Worlds texture motion unavailable.', error));
 
-function stopTidal() {
-  tidalSession = undefined;
-  tidal?.dispose();
-  space.classList.remove('tidal-ready');
+function stopBloodScene() {
+  bloodSession = undefined;
+  bloodScene?.dispose();
+  bloodScene = undefined;
+  space.classList.remove(mode + '-ready');
 }
 
-function tidalFailure(error) {
-  stopTidal();
-  console.warn('Tidal Bloom is showing its still image.', error);
+function bloodFailure(error) {
+  stopBloodScene();
+  console.warn(mode + ' is showing its still image.', error);
 }
 
-async function startTidal() {
+async function startBloodScene() {
   const pending = [];
-  const session = tidalSession = { pending, ready: false };
+  const session = bloodSession = { pending, ready: false };
   // Preserve keys already down at the mode handoff. Replay input received
   // while the module was compiling in the same order as the MIDI port.
   for (const channel of pedals) pending.push([176 + channel, 64, 127]);
@@ -67,27 +70,28 @@ async function startTidal() {
     if (sustained.has(key)) pending.push([128 + channel, key % 128, 0]);
   }
   try {
-    if (!tidal) {
-      const { loadTidal } = await import('./tidal/renderer.js');
-      if (tidalSession !== session) return;
-      const result = await loadTidal(textures, noteColorUniform);
-      if (tidalSession !== session) return;
-      tidal = result;
+    if (!bloodScenes.has(mode)) {
+      const { loadBloodScene } = await import('./tidal/renderer.js');
+      if (bloodSession !== session) return;
+      const result = await loadBloodScene(textures, noteColorUniform, mode);
+      if (bloodSession !== session) return;
+      bloodScenes.set(mode, result);
     }
-    tidal.reset();
-    for (const bytes of pending) tidal.input(bytes);
+    bloodScene = bloodScenes.get(mode);
+    bloodScene.reset();
+    for (const bytes of pending) bloodScene.input(bytes);
     pending.length = 0;
     session.ready = true;
   } catch (error) {
-    if (tidalSession === session) tidalFailure(error);
+    if (bloodSession === session) bloodFailure(error);
   }
 }
 
 textures.addEventListener('webglcontextlost', event => {
-  if (mode !== 'tidal') return;
+  if (!isBloodMode()) return;
   event.preventDefault();
-  space.classList.remove('tidal-ready');
-  tidal?.dispose();
+  space.classList.remove(mode + '-ready');
+  bloodScene?.dispose();
 });
 
 function updateMotionPreference() {
@@ -302,7 +306,7 @@ function noteOn(channel, pitch, velocity) {
     revealTargets.fill(0);
     layerReveal.fill(0);
   }
-  if (mode !== 'forest' && mode !== 'tidal' && !portalFlight && (!currentScene || (mode !== 'cavern' && ((started && quiet && mode === 'freestyle') || notesInScene >= 12)))) {
+  if (mode !== 'forest' && !isBloodMode() && !portalFlight && (!currentScene || (mode !== 'cavern' && ((started && quiet && mode === 'freestyle') || notesInScene >= 12)))) {
     paintScene(visibilityAt(time));
   }
   started = true;
@@ -312,7 +316,7 @@ function noteOn(channel, pitch, velocity) {
   velocities.set(key, velocity / 127);
   sustained.delete(key);
   chordLabel.update(held, sustained);
-  if (mode === 'tidal') return;
+  if (isBloodMode()) return;
   register = Math.max(-1, Math.min(1, (pitch - 60) / 36));
   strength = velocity / 127;
   if (mode === 'freestyle') revealFromNote(pitch, strength);
@@ -340,9 +344,9 @@ function releaseChannel(set, channel) {
   for (const key of set) if (Math.floor(key / 128) === channel) set.delete(key);
 }
 function midi(event) {
-  if (tidalSession) {
-    if (tidalSession.ready) tidal.input(event.data);
-    else tidalSession.pending.push(event.data);
+  if (bloodSession) {
+    if (bloodSession.ready) bloodScene.input(event.data);
+    else bloodSession.pending.push(event.data);
   }
   const [status, pitch, value] = event.data;
   const type = status >> 4, channel = status & 15, key = channel * 128 + pitch;
@@ -369,9 +373,9 @@ function midi(event) {
 }
 function bind(port) {
   if (input === port) return;
-  if (tidalSession) {
-    tidalSession.pending.length = 0;
-    tidal?.reset();
+  if (bloodSession) {
+    bloodSession.pending.length = 0;
+    bloodScene?.reset();
   }
   if (input) input.onmidimessage = null;
   held.clear(); sustained.clear(); pedals.clear(); velocities.clear(); portalChord = undefined; updateSilence();
@@ -397,7 +401,7 @@ connect.onclick = async () => {
     access = await navigator.requestMIDIAccess();
     access.onstatechange = refreshInputs;
     refreshInputs();
-    if (!currentScene && mode !== 'tidal') paintScene(0);
+    if (!currentScene && !isBloodMode()) paintScene(0);
   } catch (error) {
     statusText.textContent = error.name === 'NotAllowedError' ? 'Allow MIDI access in Chrome, then reconnect.' : error.message;
   } finally { connect.disabled = false; }
@@ -437,12 +441,13 @@ pipesDemo.onclick = () => {
 function setMode(value) {
   if (mode === value) return;
   if (mode === 'pipes') stopPipeDemo();
-  if (mode === 'tidal') stopTidal();
+  if (isBloodMode()) stopBloodScene();
   const changeScene = [value, mode].some(item => ['cavern', 'pipes', 'wormhole'].includes(item));
   mode = value;
   space.classList.toggle('tidal-space', mode === 'tidal');
-  textureMotion?.suspend(mode === 'tidal');
-  if (mode === 'tidal') startTidal();
+  space.classList.toggle('pulse-space', mode === 'pulse');
+  textureMotion?.suspend(isBloodMode());
+  if (isBloodMode()) startBloodScene();
   portalFlight = portalChord = undefined;
   updateSilence();
   space.classList.toggle('dimensional-space', mode === 'freestyle');
@@ -453,7 +458,7 @@ function setMode(value) {
   modePicker.value = mode;
   forestCanvas.hidden = mode !== 'forest';
   pipesDemo.hidden = mode !== 'pipes';
-  if (mode !== 'tidal' && (changeScene || (!currentScene && started && mode !== 'forest'))) {
+  if (!isBloodMode() && (changeScene || (!currentScene && started && mode !== 'forest'))) {
     worldTitle.textContent = mode === 'cavern' ? 'Living Cavern' : pack.replace(/^\d+\s*/, '');
     setAmbient(mode === 'cavern' ? cavern : pack);
     paintScene(0);
@@ -476,11 +481,11 @@ function chordSpread() {
 function frame(time) {
   const dt = Math.max(0, Math.min(.1, (time - lastTime) / 1000));
   lastTime = time;
-  if (mode === 'tidal') {
-    if (tidalSession?.ready && !document.hidden) {
+  if (isBloodMode()) {
+    if (bloodSession?.ready && !document.hidden) {
       try {
-        space.classList.toggle('tidal-ready', tidal.draw(dt, motionAllowed()));
-      } catch (error) { tidalFailure(error); }
+        space.classList.toggle(mode + '-ready', bloodScene.draw(dt, motionAllowed()));
+      } catch (error) { bloodFailure(error); }
     }
     requestAnimationFrame(frame);
     return;
@@ -531,5 +536,5 @@ function frame(time) {
 choosePack();
 const params = new URLSearchParams(location.search);
 if (params.get('scene') === 'living-cavern') setMode('cavern');
-else if (['freestyle', 'pipes', 'wormhole', 'forest', 'tidal'].includes(params.get('mode'))) setMode(params.get('mode'));
+else if (['freestyle', 'pipes', 'wormhole', 'forest', 'tidal', 'pulse'].includes(params.get('mode'))) setMode(params.get('mode'));
 requestAnimationFrame(frame);

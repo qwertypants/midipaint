@@ -15,6 +15,15 @@ Open the site in Chrome, connect your USB MIDI keyboard, and select **Connect MI
 - **Living Cavern** gives you a fixed scene to explore.
 - **Endless Forest** flies forward over rolling hills. Play MIDI notes to pick up speed and grow trees across the slopes. Higher notes plant closer trees, and harder strikes grow taller ones.
 - **Tidal Bloom** lights a translucent jellyfish from within. Hold three distinct notes for 600 ms to wake the swarm. [Watch the silent 12-second preview](docs/tidal-preview.mp4).
+- **Crimson Current** takes you inside a pulsing blood vessel. [Watch the silent 12-second preview](docs/pulse-preview.mp4).
+
+## Crimson Current
+
+Choose **Crimson Current** or open the app with `?mode=pulse`. Follow the red cells as they roll past the lens. Low notes send a pressure wave down the vessel. High notes brighten the suspended particles. Hold three distinct pitches for 600 ms to light up the branching capillaries. Sustain keeps that glow alive.
+
+Pitch bend steers the current. Modulation speeds the flow and aftertouch stretches the cells. Program changes shift the highlights from amber to rose. All 16 channels on the selected input feed the same [Blood](https://blood-lang.org/) MIDI engine as Tidal Bloom.
+
+Blood builds the vessel, the dimpled cell surface and each cell’s position and orientation. It also computes the pulse, camera and up to 9,600 particles. WebGL2 shades the surfaces and adds depth of field and bloom. The renderer adjusts resolution up to 4K as performance allows. Pause and reduced motion keep the view still. A captured frame is available offline if WebGL2 or WebAssembly is unavailable.
 
 ## Tidal Bloom
 
@@ -24,13 +33,14 @@ The scene responds to all 16 channels on the selected input. Expression and volu
 
 [Blood](https://blood-lang.org/) computes the 3D surfaces, tendril physics, camera, particles and MIDI responses. WebGL2 lights and composites the scene. Rendering adapts to frame rate, up to 4K, 80,000 particles and 24 smaller jellyfish. Reduced motion keeps the scene still. Without WebGL2 or WebAssembly, a frame captured from the scene appears instead.
 
-### Build and check Tidal Bloom
+## Build and check the Blood modes
 
 The release WebAssembly module is included. To rebuild, use Blood 0.0.21 on PATH, Clang with a wasm32 target and `wasm-ld`. Set `BLOOD_CC` or `BLOOD_WASM_LD` to override those tools. The script also checks the active Rust toolchain for a linker.
 
 ```sh
 sh tidal/build.sh
 node tests/tidal.mjs
+node tests/pulse.mjs
 ```
 
 The build runs Blood tests, type checking and linting. Keep `tidal/tidal.wasm` with its sources and increment the service worker cache revision when changing the app shell.

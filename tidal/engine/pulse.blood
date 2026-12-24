@@ -1,0 +1,236 @@
+namespace tidal
+
+// Crimson Current. Camera space looks down +Z. The cell is a closed surface
+// of revolution with a shallow basin on each face, not a ring with a hole.
+priv const WALL_STRIDE: u64 = 11
+priv const SLICES: u64 = 129
+priv const RINGS: u64 = 161
+priv const SECTORS: u64 = 65
+priv const LATITUDES: u64 = 41
+priv const CELLS: u64 = 52
+
+@export("tidal_pulse_size")
+pub fn pulse_size(slot: u32) -> u32 {
+    let length: u64 = match slot {
+        0 => STATE
+        1 => SLICES * RINGS * WALL_STRIDE
+        2 => (SLICES + 1) * 2 * (RINGS - 1)
+        3 => SECTORS * LATITUDES * 6
+        4 => (SECTORS + 1) * 2 * (LATITUDES - 1)
+        5 => CELLS * 16
+        6 => 9600 * 4
+        7 => 6
+        _ => 0
+    }
+    length.to_u32()
+}
+
+@export("tidal_pulse_topology")
+pub fn pulse_topology(mut wall_ids: [u32], mut cell: [f32], mut cell_ids: [u32]) {
+    let at: u64 = 0
+    grid(mut wall_ids, mut at, 0, SLICES, RINGS, 1, 1, 1, 1)
+    at = 0
+    grid(mut cell_ids, mut at, 0, SECTORS, LATITUDES, 1, 1, 1, 1)
+    for j in 0..LATITUDES {
+        let t = j.to_f32() * std.f32.TAU * 0.5 / (LATITUDES - 1).to_f32()
+        let (r, c) = std.f32.sin_cos(t)
+        let profile = 0.118 + 0.83 * r * r - 0.21 * r * r * r * r
+        // Differentiate the profile to keep the dimples smooth at every angle.
+        let slope = r * (profile - c * c * (1.66 - 0.84 * r * r))
+        let norm = 1.0 / std.f32.sqrt(slope * slope + c * c)
+        for k in 0..SECTORS {
+            let (sn, cs) = std.f32.sin_cos(k.to_f32() * std.f32.TAU / (SECTORS - 1).to_f32())
+            let i = (j * SECTORS + k) * 6
+            cell[i] = r * cs
+            cell[i + 1] = r * sn
+            cell[i + 2] = c * profile
+            cell[i + 3] = cs * slope * norm
+            cell[i + 4] = sn * slope * norm
+            cell[i + 5] = c * norm
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Stream {
+    distance: f32
+    flow: f32
+    yaw: f32
+    tilt: f32
+    pan: f32
+    turn: f32
+}
+
+// Everything from the lumen to the smallest speck of plasma shares this bend.
+priv fn course(a: Stream, z: f32) -> (f32, f32) {
+    let x = a.pan + z * (0.18 * std.f32.sin(a.yaw + z * 0.145) + a.turn)
+    let y = z * 0.114 * std.f32.cos(a.tilt + z * 0.164)
+    (x, y)
+}
+
+priv fn heart(t: f32) -> f32 {
+    let beat = sat((std.f32.sin(t) - 0.54) * 2.17)
+    let echo = sat((std.f32.sin(t - 1.53) - 0.68) * 3.12)
+    beat * beat + 0.42 * echo * echo
+}
+
+// Each pitch has a different lane around the perimeter. A held chord
+// brings the rest of the capillary bed into the wave.
+priv fn vessel(mut wall: [f32], a: Stream, s: [f32], lights: [Light]) {
+    let lanes: [f32; 128] = [0.0; 128]
+    for p in 0..128 {
+        let l = lights[p]
+        if l.level <= 0.0 { continue }
+        let center = (p * 53) % 128
+        for k in 0..17 {
+            let dist = (k.to_f32() - 8.0 - 2.0 * l.bend) * 0.16
+            let gain = sat(1.0 - dist * dist)
+            lanes[(center + k + 120) % 128] += std.num.min(l.level, 1.7) * gain * gain
+        }
+    }
+    for j in 0..RINGS {
+        let z = 0.02 + j.to_f32() * 0.2
+        let depth = a.distance + z
+        let (x, y) = course(a, z)
+        let beat = heart(s[TIME] * 4.65 - z * 0.64)
+        let front = sat(1.0 - std.f32.abs(z - s[WAVE] * 17.0) * 0.32)
+        let pulse = 0.28 * beat + 1.12 * front * front + 0.21 * s[BEAT]
+        let chorus = sat(s[SWARM] * 1.25 - z * 0.032)
+        let wave = sat(0.55 + 0.45 * std.f32.sin(z * 0.85 - s[PHASE] * 1.44))
+        let lumen = 3.89 - pulse * 0.39 + 0.14 * std.f32.sin(depth * 1.48)
+        for k in 0..SLICES {
+            let u = k.to_f32() / (SLICES - 1).to_f32()
+            let angle = u * std.f32.TAU
+            let (sn, cs) = std.f32.sin_cos(angle + 0.28 * std.f32.sin(depth * 0.3) + 0.13 * s[BEND])
+            let fold = 0.21 * std.f32.sin(3.0 * angle + depth * 0.71)
+                + 0.12 * std.f32.sin(7.0 * angle - depth * 0.57)
+                + 0.056 * std.f32.cos(14.0 * angle + depth * 1.13)
+            let r = lumen + fold + 0.09 * std.f32.sin(depth * 3.7 + 1.6 * sn + 2.3 * cs)
+            let i = (j * SLICES + k) * WALL_STRIDE
+            wall[i] = x + r * cs
+            wall[i + 1] = y + r * sn
+            wall[i + 2] = z
+            wall[i + 3] = u
+            wall[i + 4] = depth
+            wall[i + 5] = pulse
+            wall[i + 6] = std.num.min(2.5, lanes[k % 128]) * (0.55 + wave)
+            wall[i + 7] = chorus * (0.32 + 0.84 * wave)
+        }
+    }
+    // Central differences across adjacent rings smooth out grazing highlights.
+    // The duplicated UV seam needs its neighbours from the opposite side.
+    for j in 0..RINGS {
+        let lower = if j == 0 { j } else { j - 1 }
+        let upper = std.num.min(j + 1, RINGS - 1)
+        for k in 0..SLICES {
+            let i = (j * SLICES + k) * WALL_STRIDE
+            let left = (j * SLICES + (k + SLICES - 2) % (SLICES - 1)) * WALL_STRIDE
+            let right = (j * SLICES + (k + 1) % (SLICES - 1)) * WALL_STRIDE
+            let back = (lower * SLICES + k) * WALL_STRIDE
+            let front = (upper * SLICES + k) * WALL_STRIDE
+            let dx = wall[right] - wall[left]
+            let dy = wall[right + 1] - wall[left + 1]
+            let dz = wall[front + 2] - wall[back + 2]
+            wall[i + 8] = -dy * dz
+            wall[i + 9] = dx * dz
+            wall[i + 10] = dy * (wall[front] - wall[back]) - dx * (wall[front + 1] - wall[back + 1])
+        }
+    }
+}
+
+priv fn corpuscles(mut cells: [f32], a: Stream, s: [f32], lights: [Light]) {
+    let seed: u32 = 29844
+    for n in 0..CELLS {
+        let f = n.to_f32()
+        let d = 0.58 * f + 0.18 * random(mut seed) - a.flow
+        let z = d - 30.16 * std.f32.floor(d / 30.16) - 1.0
+        let (x, y) = course(a, z)
+        let spin = random(mut seed) * std.f32.TAU
+        let t = s[PHASE] * (0.18 + 0.25 * random(mut seed))
+        let angle = f * 2.4 + 0.42 * std.f32.sin(t + spin) + a.flow * 0.092
+            + 0.41 * s[BEND] + 0.13 * s[CURRENT]
+        let (sn, cs) = std.f32.sin_cos(angle)
+        let distance = 0.58 + 2.12 * random(mut seed) + 0.23 * std.f32.cos(spin + t)
+        // Split the flow around the lens before a cell can cover the screen.
+        let near = sat(1.0 - z * 0.224)
+        let radius = distance + (2.35 - distance) * near * near * (3.0 - 2.0 * near)
+        let size = (0.38 + 0.39 * random(mut seed)) * (1.0 + s[ATTACK] * 0.078)
+        let (sr, cr) = std.f32.sin_cos(spin + t * 0.68 + s[MOD] * 0.91)
+        let (st, ct) = std.f32.sin_cos(f * 4.33 + t + 0.38 * s[BEND])
+        let stretch = 1.0 + 0.12 * std.f32.sin(spin + t * 1.3) + 0.11 * s[PRESSURE]
+        // Send the light along successive cells of the same pitch class.
+        let flash: f32 = 0.0
+        let pitch = (n * 7) % 12
+        while pitch < 128 {
+            let l = lights[pitch]
+            let crest = sat(1.0 - std.f32.abs(l.crest * 14.0 - z) * 0.23)
+            flash += l.level * (0.34 + 1.5 * crest + 0.52 * l.tail)
+            pitch += 12
+        }
+        let i = n * 16
+        cells[i] = x + radius * cs
+        cells[i + 1] = y + radius * sn
+        cells[i + 2] = z
+        cells[i + 3] = size
+        // Three columns of the model matrix and three optical properties.
+        cells[i + 4] = cr * ct * stretch
+        cells[i + 5] = sr * ct * stretch
+        cells[i + 6] = -st * stretch
+        cells[i + 7] = spin
+        cells[i + 8] = -sr / stretch
+        cells[i + 9] = cr / stretch
+        cells[i + 10] = 0.0
+        cells[i + 11] = 0.26 * heart(s[TIME] * 4.65 - z * 0.64) + sat(flash)
+        cells[i + 12] = cr * st
+        cells[i + 13] = sr * st
+        cells[i + 14] = ct
+        cells[i + 15] = sat(1.0 - std.f32.abs(z - s[WAVE] * 17.0) * 0.27)
+    }
+}
+
+priv fn plasma(mut motes: [f32], a: Stream, s: [f32]) {
+    let seed: u32 = 91577
+    for i in 0..motes.len() / 4 {
+        let d = random(mut seed) * 25.0 - a.flow * (0.71 + random(mut seed) * 0.59)
+        let z = d - std.f32.floor(d * 0.04) * 25.0
+        let (x, y) = course(a, z)
+        let spin = random(mut seed) * std.f32.TAU
+        let radius = 3.56 * std.f32.sqrt(random(mut seed))
+        let (sn, cs) = std.f32.sin_cos(spin + a.flow * 0.15 + s[BEND] * 0.44 + radius * s[MOD] * 0.24)
+        let j = i * 4
+        motes[j] = x + cs * radius
+        motes[j + 1] = y + sn * radius
+        motes[j + 2] = z
+        motes[j + 3] = random(mut seed)
+    }
+}
+
+@export("tidal_pulse_frame")
+pub fn pulse_frame(mut s: [f32], mut wall: [f32], mut instances: [f32], mut camera: [f32],
+                   mut motes: [f32], seconds: f32, aspect: f32) -> u32 {
+    let dt = std.f32.clamp(seconds, 0.0, 0.1)
+    let lights: [Light; 128] = [Light {}; 128]
+    advance(mut s, dt, mut lights)
+    let force = 0.94 + 0.51 * heart(s[TIME] * 4.65) + 1.13 * s[BASS] + 0.56 * s[ENERGY] + s[MOD]
+    camera[4] += dt * force * 0.89
+    camera[5] += dt * (force * 1.08 + 0.61 * s[ATTACK])
+    let a = Stream {
+        distance: camera[4],
+        flow: camera[5],
+        yaw: camera[4] * 0.145 - 1.67,
+        tilt: camera[4] * 0.164 - 1.82,
+        pan: 0.27 * s[PAN],
+        turn: 0.12 * s[BEND] + 0.05 * s[CURRENT]
+    }
+    let ratio = std.f32.clamp(aspect, 0.1, 10.0)
+    let focal = 1.57 * std.f32.sqrt(std.num.min(1.0, ratio))
+    camera[0] = focal / ratio
+    camera[1] = focal
+    let (x, y) = course(a, 22.0)
+    camera[2] = x / 22.0
+    camera[3] = y / 22.0
+    vessel(mut wall, a, s, lights)
+    corpuscles(mut instances, a, s, lights)
+    plasma(mut motes, a, s)
+    (motes.len() / 4).to_u32()
+}

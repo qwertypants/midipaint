@@ -89,6 +89,11 @@ header:not([hidden]) ~ #chord-name { top: calc(clamp(18px, 4vw, 60px) + 48px); }
 @media (max-width: 560px) {
   header:not([hidden]) ~ #chord-name { top: 110px; }
 }
+@media (max-width: 370px) {
+  .controls { gap: 4px; }
+  .mode-picker span { display: none; }
+  #mode { padding-inline: 7px; font-size: 14px; }
+}
 #chord-name b { font-weight: inherit; }
 
 #forest {
@@ -99,9 +104,13 @@ header:not([hidden]) ~ #chord-name { top: calc(clamp(18px, 4vw, 60px) + 48px); }
   pointer-events: none;
 }
 
-.tidal-space #ambient, .tidal-space #dust, .tidal-space #picture { display: none; }
+:is(.tidal-space, .pulse-space) :is(#ambient, #dust, #picture) { display: none; }
 #space.tidal-space { background: #040f20 url('tidal/still.jpg') center / cover no-repeat; }
 @media (max-aspect-ratio: 1 / 1) {
   #space.tidal-space { background-image: url('tidal/portrait.jpg'); }
 }
-.tidal-ready #textures { visibility: visible; }
+#space.pulse-space { background: #26040e url('tidal/pulse.jpg') center / cover no-repeat; }
+@media (max-aspect-ratio: 1 / 1) {
+  #space.pulse-space { background-image: url('tidal/pulse-portrait.jpg'); }
+}
+.tidal-ready #textures, .pulse-ready #textures { visibility: visible; }

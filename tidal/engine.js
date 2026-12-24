@@ -1,27 +1,50 @@
 // The host only transports bytes. Blood owns the layout, topology, MIDI
 // envelopes, animation, camera transforms and all particle positions.
-export function createEngine(wasm, palette) {
+export function createEngine(wasm, palette, mode = 'tidal') {
   wasm.__wasm_call_ctors?.();
-  const blocks = Array.from({ length: 9 }, (_, i) => {
-    const n = wasm.tidal_size(i);
+  const pulse = mode === 'pulse';
+  const size = pulse ? wasm.tidal_pulse_size : wasm.tidal_size;
+  const blocks = Array.from({ length: pulse ? 8 : 9 }, (_, i) => {
+    const n = size(i);
     const p = wasm.blood_alloc(n * 4, 16) >>> 0;
-    if (!p) throw Error('Tidal Bloom could not allocate scene memory');
+    if (!p) throw Error('Blood could not allocate scene memory');
     return [p, n];
   });
-  const [state, joints, mesh, indices, ends, instances, dust, colors, sparks] = blocks;
   const view = (block, Type = Float32Array) => new Type(wasm.memory.buffer, ...block);
-  view(colors).set(palette);
+  const [state] = blocks;
   view(state).fill(0);
+  const reset = () => wasm.tidal_reset(...state);
+  reset();
+  const midi = {
+    state: view(state).subarray(0, 16), reset,
+    input([status, a = 0, b = 0]) { wasm.tidal_input(...state, status, a, b); },
+  };
+  if (pulse) {
+    const [, wall, wallIds, cell, cellIds, instances, motes, camera] = blocks;
+    wasm.tidal_pulse_topology(...wallIds, ...cell, ...cellIds);
+    view(camera).fill(0);
+    const geometry = [...state, ...wall, ...instances, ...camera];
+    return {
+      ...midi,
+      wall: view(wall), wallIds: view(wallIds, Uint32Array), cell: view(cell),
+      cellIds: view(cellIds, Uint32Array), instances: view(instances),
+      motes: view(motes), camera: view(camera).subarray(0, 4),
+      frame(dt, aspect, count) {
+        const length = Math.min(motes[1], count * 4);
+        return wasm.tidal_pulse_frame(...geometry, motes[0], length, dt, aspect);
+      },
+    };
+  }
+  const [, joints, mesh, indices, ends, instances, dust, colors, sparks] = blocks;
+  view(colors).set(palette);
   view(joints).fill(0);
   wasm.tidal_topology(...indices, ...ends);
   wasm.tidal_seed(...dust);
-  const reset = () => wasm.tidal_reset(...state);
-  reset();
   const geometry = [...state, ...joints, ...mesh, ...instances];
   return {
-    state: view(state).subarray(0, 16), mesh: view(mesh), indices: view(indices, Uint32Array),
-    ends: view(ends, Uint32Array), instances: view(instances), dust: view(dust), sparks: view(sparks), reset,
-    input([status, a = 0, b = 0]) { wasm.tidal_input(...state, status, a, b); },
+    ...midi,
+    mesh: view(mesh), indices: view(indices, Uint32Array),
+    ends: view(ends, Uint32Array), instances: view(instances), dust: view(dust), sparks: view(sparks),
     frame(dt, aspect, count) {
       const length = Math.min(dust[1], count * 4);
       return wasm.tidal_frame(...geometry, dust[0], length, ...colors, ...sparks, dt, aspect);

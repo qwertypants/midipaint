@@ -22,6 +22,13 @@ try {
       port.onmidimessage({ data: new Uint8Array(data) });
     };
     const gl = WebGL2RenderingContext.prototype;
+    const uniforms = gl.uniform4fv;
+    gl.uniform4fv = function (location, values, ...rest) {
+      if (values.length === 16 && document.querySelector('.pulse-space')) {
+        window.pulse = Array.from(values);
+      }
+      return uniforms.call(this, location, values, ...rest);
+    };
     const draw = gl.drawArraysInstanced;
     gl.drawArraysInstanced = function (...args) {
       if (args[0] === this.POINTS) window.lastBurst = performance.now();
@@ -33,7 +40,7 @@ try {
       return surface.apply(this, args);
     };
   });
-  const ready = () => page.waitForSelector('#space.tidal-ready #textures', { timeout: 8000 });
+  const ready = (mode = 'tidal') => page.waitForSelector(`#space.${mode}-ready #textures`, { timeout: 8000 });
   await page.goto(url.href);
   await ready();
   assert.equal(await page.locator('#mode').inputValue(), 'tidal');
@@ -70,33 +77,59 @@ try {
   await page.waitForFunction(() => !document.querySelector('#chord-status').textContent);
   assert.equal(await page.locator('#inputs').inputValue(), 'one');
 
-  await page.click('#motion');
-  const image = () => page.screenshot({ clip: { x: 440, y: 240, width: 400, height: 300 } });
-  await page.waitForTimeout(410);
-  const still = await image();
-  await page.waitForTimeout(150);
-  assert.ok(still.equals(await image()), 'paused scene must remain still');
-  await page.click('#motion');
-  await page.waitForTimeout(150);
-  assert.ok(!still.equals(await image()), 'resume the scene');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  const quiet = await image();
-  await page.waitForTimeout(200);
-  assert.ok(quiet.equals(await image()), 'reduced motion must remain still');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.evaluate(() => {
-    window.ext = document.querySelector('#textures').getContext('webgl2').getExtension('WEBGL_lose_context');
-    window.ext.loseContext();
-  });
-  await page.waitForSelector('.tidal-ready', { state: 'detached' });
-  await page.evaluate(() => window.ext.restoreContext());
-  await ready();
-  for (const [width, height] of [[390, 844], [844, 390], [2100, 900]]) {
-    await page.setViewportSize({ width, height });
-    await page.waitForFunction(([w, h]) => {
-      const box = document.querySelector('#textures').getBoundingClientRect();
-      return box.width === w && box.height === h;
-    }, [width, height]);
+  for (const mode of ['tidal', 'pulse']) {
+    if (mode === 'pulse') {
+      // Enter with one sustained key and send more events while loading.
+      await page.evaluate(() => {
+        window.send(159, 48, 109);
+        window.send(191, 64, 127);
+        window.send(143, 48, 0);
+        const picker = document.querySelector('#mode');
+        picker.value = 'pulse';
+        picker.dispatchEvent(new Event('change'));
+        window.send(144, 64, 95);
+        window.send(145, 79, 80);
+        window.send(225, 127, 127);
+      });
+      await ready(mode);
+      await page.waitForFunction(() => window.pulse?.[11] > 0 && window.pulse[5] > 0, null, { timeout: 5000 });
+      await page.evaluate(() => window.send(191, 64, 0));
+      await page.waitForFunction(() => window.pulse[11] === 0);
+      await page.evaluate(() => window.send(255));
+      await page.waitForFunction(() => window.pulse[4] === 0);
+    }
+    await page.click('#motion');
+    const image = () => page.screenshot({ clip: { x: 440, y: 240, width: 400, height: 300 } });
+    await page.waitForTimeout(410);
+    const still = await image();
+    await page.waitForTimeout(150);
+    assert.ok(still.equals(await image()), 'paused scene must remain still');
+    await page.click('#motion');
+    await page.waitForTimeout(150);
+    assert.ok(!still.equals(await image()), 'resume the scene');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const quiet = await image();
+    await page.waitForTimeout(200);
+    assert.ok(quiet.equals(await image()), 'reduced motion must remain still');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.evaluate(() => {
+      window.ext = document.querySelector('#textures').getContext('webgl2').getExtension('WEBGL_lose_context');
+      window.ext.loseContext();
+    });
+    await page.waitForSelector('.' + mode + '-ready', { state: 'detached' });
+    await page.evaluate(() => window.ext.restoreContext());
+    await ready(mode);
+    for (const [width, height] of [[320, 568], [390, 844], [844, 390], [2100, 900]]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction(([w, h]) => {
+        const box = document.querySelector('#textures').getBoundingClientRect();
+        return box.width === w && box.height === h;
+      }, [width, height]);
+      assert.ok(await page.evaluate(() =>
+        document.querySelector('#motion').getBoundingClientRect().bottom <
+        document.querySelector('#chord-name').getBoundingClientRect().top
+      ), 'motion control must stay above the chord label');
+    }
   }
 
   await page.setViewportSize({ width: 1220, height: 760 });
@@ -113,6 +146,10 @@ try {
   await page.context().setOffline(true);
   await page.reload();
   await ready();
+  url.search = '?mode=pulse';
+  await page.goto(url.href);
+  await ready('pulse');
+  assert.equal(await page.locator('#mode').inputValue(), 'pulse');
   assert.deepEqual(errors, []);
 
   await page.addInitScript(() => {
@@ -121,10 +158,17 @@ try {
       return type === 'webgl2' ? null : original.call(this, type, ...args);
     };
   });
-  await page.reload();
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('#space')).backgroundImage.includes('still.jpg'));
-  await page.waitForTimeout(250);
-  assert.equal(await page.locator('.tidal-ready').count(), 0);
+  for (const [mode, image] of [['pulse', 'pulse.jpg'], ['tidal', 'still.jpg']]) {
+    url.search = '?mode=' + mode;
+    await page.goto(url.href);
+    await page.waitForFunction(name => getComputedStyle(document.querySelector('#space')).backgroundImage.includes(name), image);
+    await page.evaluate(name => {
+      const poster = new Image();
+      poster.src = 'tidal/' + name;
+      return poster.decode();
+    }, image);
+    assert.equal(await page.locator('.' + mode + '-ready').count(), 0);
+  }
   await page.selectOption('#mode', 'forest');
   await page.waitForSelector('#forest:visible');
   console.log('Browser integration passed, including offline reload, context restore and static fallback.');

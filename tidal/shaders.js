@@ -1,5 +1,5 @@
 // Light, surface detail and optics. No independent shader clock or MIDI animation.
-const common = `#version 300 es
+export const common = `#version 300 es
 precision highp float;
 uniform vec4 ocean[4];
 #define time ocean[0].x
